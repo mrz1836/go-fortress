@@ -220,9 +220,11 @@ jobs:
       security-events: write # Required for SARIF upload
 
     # Redis service container (conditionally enabled)
+    # The busybox placeholder (used when Redis is disabled) is digest-pinned, matching
+    # fortress-test-matrix.yml and fortress-benchmarks.yml.
     services:
       redis:
-        image: ${{ needs.validate.outputs.redis-enabled == 'true' && format('redis:{0}', needs.validate.outputs.redis-version) || 'busybox:latest' }}
+        image: ${{ needs.validate.outputs.redis-enabled == 'true' && format('redis:{0}', needs.validate.outputs.redis-version) || 'busybox@sha256:dc2d74b28e4cf8984fa52af1f39bc7c3d9c73760b41a74d629f5d11b1ab28616' }}
         options: ${{ needs.validate.outputs.redis-enabled == 'true' && '--health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 10' || '--entrypoint sh' }}
         ports:
           - ${{ needs.validate.outputs.redis-enabled == 'true' && '6379:6379' || '9999:9999' }}
