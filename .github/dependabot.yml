@@ -98,6 +98,7 @@ updates:
       - "/.github/ci-tester/fixtures/lint-fail"
       - "/.github/ci-tester/fixtures/matrix-test"
       - "/.github/ci-tester/fixtures/pass-basic"
+      - "/.github/ci-tester/fixtures/pg-service"
       - "/.github/ci-tester/fixtures/race-fail"
       - "/.github/ci-tester/fixtures/sec-fail"
       - "/.github/ci-tester/fixtures/slsa-test"

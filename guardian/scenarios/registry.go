@@ -115,6 +115,9 @@ func RegisterAll(r *Registry) {
 
 	// Supply chain scenarios
 	registerSupplyChainScenarios(r)
+
+	// Service (database) scenarios
+	registerDatabaseScenarios(r)
 }
 
 // Categories returns all available categories.
