@@ -109,8 +109,11 @@ jobs:
           MAGE_X_POSTGRES_HEALTH_TIMEOUT: "5"
         run: magex postgres:setup
 
+      # -count=1: setup-go restores the Go build cache, and Go caches a test result keyed
+      # on the env vars it reads. With an unchanged DATABASE_URL a rerun would replay the
+      # earlier PASS (and its log lines) without querying the database.
       - name: Run tests
-        run: go test -v ./...
+        run: go test -count=1 -v ./...
 
   db-off:
     name: Database (service off)
@@ -127,5 +130,6 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # -count=1 for the same reason as db-on: always run the test, never replay a cached result
       - name: Run tests
-        run: go test -v ./...
+        run: go test -count=1 -v ./...
