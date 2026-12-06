@@ -15,7 +15,6 @@
 #  Performance Optimizations:
 #    - Unified tool caching (actionlint, mage, act) with version-pinned keys
 #    - Docker image caching with gzip compression (act-latest + act-22.04)
-#    - Redis image caching via cache-redis-image action
 #    - Sparse checkout for minimal clone overhead
 #    - Cache sharing between static and guardian-scenarios jobs
 #
@@ -279,14 +278,6 @@ jobs:
         uses: ./.github/actions/cache-act-images
         with:
           act-version: ${{ env.GUARDIAN_ACT_VERSION }}
-
-      # Cache Redis service image (when enabled)
-      - name: Cache Redis image
-        if: needs.validate.outputs.redis-enabled == 'true'
-        uses: ./.github/actions/cache-redis-image
-        with:
-          redis-version: ${{ needs.validate.outputs.redis-version }}
-          runner-os: ${{ runner.os }}
 
       - name: Check Docker status
         run: |

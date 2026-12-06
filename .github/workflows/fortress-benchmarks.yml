@@ -209,17 +209,15 @@ jobs:
           use-local: ${{ env.MAGE_X_USE_LOCAL }}
 
       # --------------------------------------------------------------------
-      # Setup Redis service using composite action with caching
+      # Verify the Redis service container and export its connection settings
       # --------------------------------------------------------------------
       - name: 🗄️ Setup Redis Service
         id: setup-redis
         uses: ./.github/actions/setup-redis-service
         with:
           redis-enabled: ${{ inputs.redis-enabled }}
-          redis-version: ${{ inputs.redis-version }}
           redis-host: ${{ inputs.redis-host }}
           redis-port: ${{ inputs.redis-port }}
-          use-cache: "true"
           trust-service-health: ${{ inputs.redis-trust-service-health }}
 
       # --------------------------------------------------------------------
@@ -414,10 +412,6 @@ jobs:
           cache-prefix: cache-stats
           gomod-cache-hit: ${{ steps.setup-go-bench.outputs.module-cache-hit }}
           gobuild-cache-hit: ${{ steps.setup-go-bench.outputs.build-cache-hit }}
-          redis-enabled: ${{ inputs.redis-enabled }}
-          redis-cache-hit: ${{ steps.setup-redis.outputs.cache-hit }}
-          redis-image-size: ${{ steps.setup-redis.outputs.image-size }}
-          redis-operation-time: ${{ steps.setup-redis.outputs.cache-operation-time }}
 
       # --------------------------------------------------------------------
       # Upload performance cache statistics

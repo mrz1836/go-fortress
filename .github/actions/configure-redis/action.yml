@@ -57,9 +57,6 @@ outputs:
   redis-health-timeout:
     description: "Redis health check timeout in seconds"
     value: ${{ steps.redis-config.outputs.redis-health-timeout }}
-  redis-cache-force-pull:
-    description: "Whether to force pull Redis images even when cached (true/false)"
-    value: ${{ steps.redis-config.outputs.redis-cache-force-pull }}
   redis-trust-service-health:
     description: "Trust GitHub Actions service container health checks (skip redis-cli verification)"
     value: ${{ steps.redis-config.outputs.redis-trust-service-health }}
@@ -101,7 +98,6 @@ runs:
         REDIS_HEALTH_RETRIES=$(echo "$ENV_JSON" | jq -r '.REDIS_HEALTH_CHECK_RETRIES // "10"')
         REDIS_HEALTH_INTERVAL=$(echo "$ENV_JSON" | jq -r '.REDIS_HEALTH_CHECK_INTERVAL // "10"')
         REDIS_HEALTH_TIMEOUT=$(echo "$ENV_JSON" | jq -r '.REDIS_HEALTH_CHECK_TIMEOUT // "5"')
-        REDIS_CACHE_FORCE_PULL=$(echo "$ENV_JSON" | jq -r '.REDIS_CACHE_FORCE_PULL // "false"')
         REDIS_TRUST_SERVICE_HEALTH=$(echo "$ENV_JSON" | jq -r '.REDIS_TRUST_SERVICE_HEALTH // "true"')
 
         echo "📋 Initial Redis Configuration:"
@@ -113,9 +109,15 @@ runs:
         echo "   • REDIS_HEALTH_CHECK_RETRIES: $REDIS_HEALTH_RETRIES"
         echo "   • REDIS_HEALTH_CHECK_INTERVAL: $REDIS_HEALTH_INTERVAL"
         echo "   • REDIS_HEALTH_CHECK_TIMEOUT: $REDIS_HEALTH_TIMEOUT"
-        echo "   • REDIS_CACHE_FORCE_PULL: $REDIS_CACHE_FORCE_PULL"
         echo "   • REDIS_TRUST_SERVICE_HEALTH: $REDIS_TRUST_SERVICE_HEALTH"
         echo ""
+
+        # REDIS_CACHE_FORCE_PULL is deprecated and ignored. It controlled a step-level
+        # Redis image cache that could never take effect: the runner pulls service
+        # container images before any step runs. Tell projects that still set it.
+        if [[ "$(echo "$ENV_JSON" | jq -r '.REDIS_CACHE_FORCE_PULL // "false"')" == "true" ]]; then
+          echo "::notice title=Deprecated setting::REDIS_CACHE_FORCE_PULL is deprecated and has no effect: the Redis image cache it controlled was removed because service containers are pulled before any step runs. Remove it from your .github/env files."
+        fi
 
         # Initialize detection tracking
         AUTO_DETECTED="false"
@@ -231,7 +233,6 @@ runs:
         echo "redis-health-retries=$REDIS_HEALTH_RETRIES" >> $GITHUB_OUTPUT
         echo "redis-health-interval=$REDIS_HEALTH_INTERVAL" >> $GITHUB_OUTPUT
         echo "redis-health-timeout=$REDIS_HEALTH_TIMEOUT" >> $GITHUB_OUTPUT
-        echo "redis-cache-force-pull=$REDIS_CACHE_FORCE_PULL" >> $GITHUB_OUTPUT
         echo "redis-trust-service-health=$REDIS_TRUST_SERVICE_HEALTH" >> $GITHUB_OUTPUT
         echo "redis-service-mode=$REDIS_MODE" >> $GITHUB_OUTPUT
 
@@ -249,7 +250,6 @@ runs:
           echo "   • Health Check Retries: $REDIS_HEALTH_RETRIES"
           echo "   • Health Check Interval: ${REDIS_HEALTH_INTERVAL}s"
           echo "   • Health Check Timeout: ${REDIS_HEALTH_TIMEOUT}s"
-          echo "   • Cache Force Pull: $REDIS_CACHE_FORCE_PULL"
           echo "   • Trust Service Health: $REDIS_TRUST_SERVICE_HEALTH"
         else
           echo "❌ Redis service disabled:"

@@ -162,9 +162,6 @@ jobs:
       warm-cache-matrix: ${{ needs.setup.outputs.warm-cache-matrix }}
       go-primary-version: ${{ needs.setup.outputs.go-primary-version }}
       go-secondary-version: ${{ needs.setup.outputs.go-secondary-version }}
-      redis-enabled: ${{ needs.setup.outputs.redis-enabled }}
-      redis-version: ${{ needs.setup.outputs.redis-version }}
-      redis-cache-force-pull: ${{ needs.setup.outputs.redis-cache-force-pull }}
       go-sum-file: ${{ needs.setup.outputs.go-sum-file }}
     secrets:
       github-token: ${{ github.event.pull_request.head.repo.fork != true && (secrets.GH_PRIVATE_REPO_TOKEN || secrets.GITHUB_TOKEN) || '' }}
