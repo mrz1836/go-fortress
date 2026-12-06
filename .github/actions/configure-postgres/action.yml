@@ -213,8 +213,10 @@ runs:
           IFS=',' read -r -a EXTENSION_LIST <<< "$POSTGRES_EXTENSIONS"
           for raw in "${EXTENSION_LIST[@]}"; do
             ext=$(trim "$raw")
-            if [[ ! "$ext" =~ ^[a-z_][a-z0-9_]*$ ]]; then
-              fail "Invalid extension '$ext' in MAGE_X_POSTGRES_EXTENSIONS (each name must match ^[a-z_][a-z0-9_]*$)"
+            # Hyphens are allowed (e.g. uuid-ossp): magex postgres:setup double-quotes
+            # each name in CREATE EXTENSION.
+            if [[ ! "$ext" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+              fail "Invalid extension '$ext' in MAGE_X_POSTGRES_EXTENSIONS (each name must match ^[a-z_][a-z0-9_-]*$)"
             fi
             EXTENSIONS_NORMALIZED="${EXTENSIONS_NORMALIZED:+$EXTENSIONS_NORMALIZED,}$ext"
           done
