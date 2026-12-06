@@ -659,11 +659,13 @@ REDIS_VERSION=7-alpine     # Docker image version
 REDIS_PORT=6379            # Connection port
 ```
 
-**Auto-detection** searches `go.mod` for:
-- `github.com/redis/go-redis`
-- `github.com/go-redis/redis`
-- `github.com/garyburd/redigo`
+**Auto-detection** reads the `require` entries (single-line and block form, direct and `// indirect`) of every `go.mod` in the repository, including nested modules, and enables Redis when one of them is a known Redis client:
+- any module under `github.com/redis/` (e.g. `github.com/redis/go-redis/v9`, `github.com/redis/rueidis`)
+- any module under `github.com/go-redis/` (e.g. `github.com/go-redis/redis/v8`)
 - `github.com/gomodule/redigo`
+- `github.com/garyburd/redigo`
+
+`go.mod` files under `vendor/`, `third_party/`, and `.github/ci-tester/fixtures/` are ignored. When nothing matches, `ENABLE_REDIS_SERVICE` decides.
 
 **Health checks** are configurable:
 ```bash

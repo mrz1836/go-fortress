@@ -7,7 +7,7 @@
 #
 #  Features:
 #    - Parse Redis settings from environment JSON
-#    - Auto-detect Redis usage in Go codebase (when mode=auto)
+#    - Auto-detect Redis clients in go.mod requirements (when mode=auto)
 #    - Validate configuration values and provide defaults
 #    - Support for always/never/auto modes
 #    - Comprehensive logging and status reporting
@@ -43,7 +43,7 @@ outputs:
     description: "Redis port for connections"
     value: ${{ steps.redis-config.outputs.redis-port }}
   auto-detected:
-    description: "Whether Redis was auto-detected in codebase (true/false)"
+    description: "Whether a Redis client was auto-detected in a go.mod require entry (true/false)"
     value: ${{ steps.redis-config.outputs.auto-detected }}
   detection-method:
     description: "How Redis enablement was determined: config, auto-detected, forced"
@@ -123,32 +123,66 @@ runs:
 
         # Process Redis mode logic
         if [[ "$REDIS_MODE" == "auto" ]]; then
-          echo "🔍 Auto-detecting Redis usage in codebase..."
+          echo "🔍 Auto-detecting Redis clients in go.mod requirements..."
 
-          # Check for Redis imports in Go files
-          REDIS_PATTERNS=(
-            "github.com/redis"
-            "github.com/go-redis"
-            "github.com/garyburd/redigo"
-            "github.com/gomodule/redigo"
-          )
+          # Detection reads go.mod files, not Go sources: this action runs in
+          # fortress-setup-config.yml, whose sparse checkout includes every go.mod
+          # (root and nested modules) but not the project's Go source tree.
+          # Skipped: vendored code (vendor/, third_party/) and Guardian fixtures
+          # (.github/ci-tester/fixtures/), which are not the project's own modules.
+          # Indirect requirements count too: a Redis-backed wrapper library leaves
+          # the client marked "// indirect" while its tests still need a server.
+
+          # Known Redis clients: every module under the redis and go-redis GitHub
+          # orgs (go-redis, rueidis, ...) plus both redigo module paths.
+          REDIS_MODULE_REGEX='^github\.com/(redis|go-redis)/|^github\.com/(garyburd|gomodule)/redigo(/|$)'
+
+          # Prints "<module>\t<version>\t<note>" for each require entry, handling both
+          # `require path v1.2.3` and `require ( ... )` blocks. Comments are dropped;
+          # an "// indirect" marker is kept as the note so the log shows it.
+          GOMOD_REQUIRES_AWK='
+            {
+              line = $0
+              sub(/\r$/, "", line)
+              note = (line ~ /\/\/[[:space:]]*indirect/) ? " (indirect)" : ""
+              sub(/\/\/.*/, "", line)
+              n = split(line, f)
+              if (n == 0) next
+              if (in_block) {
+                if (f[1] == ")") { in_block = 0; next }
+                mod = f[1]; ver = f[2]
+              } else if (f[1] == "require(" || (f[1] == "require" && f[2] == "(")) {
+                in_block = 1; next
+              } else if (f[1] == "require") {
+                mod = f[2]; ver = f[3]
+              } else {
+                next
+              }
+              gsub(/"/, "", mod)
+              printf "%s\t%s\t%s\n", mod, ver, note
+            }'
 
           REDIS_DETECTED="false"
-          for pattern in "${REDIS_PATTERNS[@]}"; do
-            if find . -name "*.go" -not -path "./vendor/*" -not -path "./third_party/*" -exec grep -l "$pattern" {} + 2>/dev/null | head -1 | grep -q .; then
-              echo "   ✅ Found Redis usage: $pattern"
-              REDIS_DETECTED="true"
-              break
-            fi
-          done
+          GOMOD_COUNT=0
+          while IFS= read -r gomod; do
+            GOMOD_COUNT=$((GOMOD_COUNT + 1))
+            while IFS=$'\t' read -r module version note; do
+              if [[ "$module" =~ $REDIS_MODULE_REGEX ]]; then
+                echo "   ✅ Found Redis client in ${gomod#./}: require $module $version$note"
+                REDIS_DETECTED="true"
+              fi
+            done < <(awk "$GOMOD_REQUIRES_AWK" "$gomod")
+          done < <(find . \( -type d \( -name .git -o -name vendor -o -name third_party \) -o -path ./.github/ci-tester/fixtures \) -prune \
+                     -o -type f -name go.mod -print | LC_ALL=C sort)
+          echo "   • Scanned $GOMOD_COUNT go.mod file(s)"
 
           if [[ "$REDIS_DETECTED" == "true" ]]; then
-            echo "✅ Redis usage detected in Go files - enabling Redis service"
+            echo "✅ Redis client found in go.mod - enabling Redis service"
             REDIS_ENABLED="true"
             AUTO_DETECTED="true"
             DETECTION_METHOD="auto-detected"
           else
-            echo "ℹ️ No Redis usage detected in codebase - Redis service remains $REDIS_ENABLED"
+            echo "ℹ️ No Redis client found in go.mod requirements - Redis service remains $REDIS_ENABLED"
             DETECTION_METHOD="auto-not-found"
           fi
 

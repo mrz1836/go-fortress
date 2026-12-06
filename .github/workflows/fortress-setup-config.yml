@@ -373,10 +373,13 @@ jobs:
           # tree and fails with "fatal: '<file>' is not a directory" — especially
           # when re-applying over the sparse state from the env-loader checkout
           # earlier in this same job.
+          # `**/go.mod` brings in every module's go.mod (root and nested) so
+          # configure-redis can auto-detect Redis clients from require entries.
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             .mage.yaml
             go.mod
+            **/go.mod
             go.work
             ${{ env.GO_SUM_FILE }}
             .github/env
