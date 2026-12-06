@@ -1,0 +1,279 @@
+# ------------------------------------------------------------------------------------
+#  Contract Checks (Reusable Workflow) (GoFortress)
+#
+#  Purpose: Run the opt-in checks that guard a repository's contracts with the
+#  outside world, starting with its database migrations. Each check is a MAGE-X
+#  built-in that writes its own GitHub annotations and step summary, so a job here
+#  only prepares the runner and calls one magex target.
+#
+#  Jobs (each gated on its own switch from .github/env/, all off by default):
+#    - migrations-lint  (ENABLE_MIGRATION_LINT):        magex migrations:lint
+#    - migrations-apply (ENABLE_MIGRATION_APPLY_CHECK): magex postgres:setup, then
+#                                                       magex migrations:apply
+#
+#  Every job follows the same shape: checkout with full history and tags, parse the
+#  env JSON, set up Go and MAGE-X, restore the job's pinned MAGE-X tools
+#  (./.github/actions/cache-magex-tools, when the target installs any), then run the
+#  target from the repository root, where magex loads .github/env/*.env itself. To
+#  add a check: add its switch to setup-config's "Configure Contract Checks" step
+#  (which also sets contract-checks-enabled), add an input here and a job of that
+#  shape gated on it, and pass the switch from the contract-checks job in fortress.yml.
+#
+#  Security: no secrets are accepted and every job has read-only contents permission,
+#  so the checks are safe to run on fork pull requests. Inputs reach shell code only
+#  through env:, never through ${{ }} in a run: block.
+#
+#  Requires MAGE-X v1.32.0 or newer; setup-config fails early with an older
+#  MAGE_X_VERSION when a check is enabled.
+#
+#  Maintainer: @mrz1836
+#
+# ------------------------------------------------------------------------------------
+
+name: GoFortress (Contract Checks)
+
+on:
+  workflow_call:
+    inputs:
+      env-json:
+        description: "JSON string of environment variables"
+        required: true
+        type: string
+      primary-runner:
+        description: "Primary runner OS (must be a Linux runner when migration-apply-enabled is true)"
+        required: true
+        type: string
+      go-primary-version:
+        description: "Primary Go version"
+        required: true
+        type: string
+      go-sum-file:
+        description: "Path to go.sum file for dependency verification"
+        required: true
+        type: string
+      migration-lint-enabled:
+        description: "Whether the migration lint check (squawk) runs"
+        required: false
+        type: string
+        default: "false"
+      migration-apply-enabled:
+        description: "Whether the migration apply check (fresh and upgrade) runs"
+        required: false
+        type: string
+        default: "false"
+      postgres-image:
+        description: "PostgreSQL Docker image reference (required when migration-apply-enabled is true)"
+        required: false
+        type: string
+        default: ""
+      postgres-db:
+        description: "PostgreSQL database created at container startup"
+        required: false
+        type: string
+        default: "test"
+      postgres-user:
+        description: "PostgreSQL superuser created at container startup"
+        required: false
+        type: string
+        default: "test"
+      postgres-password:
+        description: "PostgreSQL test password (fixed CI test credential, not a secret)"
+        required: false
+        type: string
+        default: "test"
+      postgres-port:
+        description: "Host port mapped to the PostgreSQL container's 5432"
+        required: false
+        type: string
+        default: "5432"
+      postgres-initdb-args:
+        description: "Extra initdb arguments (POSTGRES_INITDB_ARGS)"
+        required: false
+        type: string
+        default: ""
+      postgres-health-retries:
+        description: "PostgreSQL health check retry count"
+        required: false
+        type: string
+        default: "10"
+      postgres-health-interval:
+        description: "PostgreSQL health check interval in seconds"
+        required: false
+        type: string
+        default: "2"
+      postgres-health-timeout:
+        description: "PostgreSQL health check timeout in seconds"
+        required: false
+        type: string
+        default: "5"
+
+# Security: Restrict default permissions (jobs must explicitly request what they need)
+permissions: {}
+
+jobs:
+  # ----------------------------------------------------------------------------------
+  # Migration Lint (squawk)
+  #
+  # Lints the migrations matched by MAGE_X_MIGRATION_PATHS with squawk, which MAGE-X
+  # downloads at the pinned version and verifies against the pinned SHA-256 digest.
+  # By default only the migrations changed against the pull request base are linted
+  # (MAGE_X_MIGRATION_LINT_CHANGED_ONLY), so the checkout needs the full history.
+  # ----------------------------------------------------------------------------------
+  migrations-lint:
+    name: 🧾 Migration Lint
+    if: inputs.migration-lint-enabled == 'true'
+    runs-on: ${{ inputs.primary-runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # --------------------------------------------------------------------
+      # Checkout with full history (the changed-only base must be present)
+      # --------------------------------------------------------------------
+      - name: 📥 Checkout code (full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # --------------------------------------------------------------------
+      # Parse environment variables
+      # --------------------------------------------------------------------
+      - name: 🔧 Parse environment variables
+        uses: ./.github/actions/parse-env
+        with:
+          env-json: ${{ inputs.env-json }}
+
+      # --------------------------------------------------------------------
+      # Setup Go and MAGE-X
+      # --------------------------------------------------------------------
+      - name: 🏗️ Setup Go with Cache
+        uses: ./.github/actions/setup-go-with-cache
+        with:
+          go-version: ${{ inputs.go-primary-version }}
+          matrix-os: ${{ inputs.primary-runner }}
+          go-primary-version: ${{ inputs.go-primary-version }}
+          go-secondary-version: ${{ inputs.go-primary-version }}
+          go-sum-file: ${{ inputs.go-sum-file }}
+          enable-multi-module: ${{ env.ENABLE_MULTI_MODULE_TESTING }}
+
+      - name: 🔧 Setup MAGE-X
+        uses: ./.github/actions/setup-magex
+        with:
+          magex-version: ${{ env.MAGE_X_VERSION }}
+          runner-os: ${{ inputs.primary-runner }}
+          use-local: ${{ env.MAGE_X_USE_LOCAL }}
+
+      # --------------------------------------------------------------------
+      # Restore the pinned squawk binary (keyed on the squawk pins)
+      # --------------------------------------------------------------------
+      - name: 💾 Cache MAGE-X tools (squawk)
+        uses: ./.github/actions/cache-magex-tools
+        with:
+          cache-name: migrations-lint
+          pin-vars: |
+            MAGE_X_SQUAWK_VERSION
+            MAGE_X_SQUAWK_SHA256_LINUX_AMD64
+            MAGE_X_SQUAWK_SHA256_LINUX_ARM64
+            MAGE_X_SQUAWK_SHA256_DARWIN_AMD64
+            MAGE_X_SQUAWK_SHA256_DARWIN_ARM64
+            MAGE_X_SQUAWK_SHA256_WINDOWS_AMD64
+
+      # --------------------------------------------------------------------
+      # Lint the migrations (annotations and step summary come from magex)
+      # --------------------------------------------------------------------
+      - name: 🧾 Lint migrations (squawk)
+        run: magex migrations:lint
+
+  # ----------------------------------------------------------------------------------
+  # Migration Apply Check (PostgreSQL)
+  #
+  # Runs MAGE_X_MIGRATE_COMMAND against a disposable PostgreSQL database on a fresh
+  # database and as an upgrade from the latest release tag (the tag's migrations
+  # first, then this commit's), so a migration that only fails on existing data or
+  # on a schema built by an earlier release is caught before merge.
+  #
+  # The PostgreSQL service is always on in this job (the check needs it) and uses the
+  # configured image, credentials, port, and health check from 20-postgres.env,
+  # declared like the one in fortress-test-matrix.yml. Service containers only run on
+  # Linux runners; setup-config rejects a macOS or Windows PRIMARY_RUNNER when this
+  # check is enabled. The job installs no pinned MAGE-X tools, so it has no tool cache.
+  # ----------------------------------------------------------------------------------
+  migrations-apply:
+    name: 🐘 Migration Apply Check
+    if: inputs.migration-apply-enabled == 'true'
+    runs-on: ${{ inputs.primary-runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      # Health check over TCP (-h 127.0.0.1): the image's first-start init server listens
+      # only on the Unix socket, so the job waits for the final server. PGDATA lives under
+      # /var/lib/postgresql (PostgreSQL 18+ images), mounted as tmpfs. Health interval and
+      # timeout inputs are whole seconds.
+      postgres:
+        image: ${{ inputs.postgres-image }}
+        env:
+          POSTGRES_DB: ${{ inputs.postgres-db }}
+          POSTGRES_USER: ${{ inputs.postgres-user }}
+          POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
+          POSTGRES_INITDB_ARGS: ${{ inputs.postgres-initdb-args }}
+        options: ${{ format('--health-cmd "pg_isready -h 127.0.0.1 -U {0} -d {1}" --health-interval {2}s --health-timeout {3}s --health-retries {4} --tmpfs /var/lib/postgresql', inputs.postgres-user, inputs.postgres-db, inputs.postgres-health-interval, inputs.postgres-health-timeout, inputs.postgres-health-retries) }}
+        ports:
+          - ${{ format('{0}:5432', inputs.postgres-port) }}
+
+    steps:
+      # --------------------------------------------------------------------
+      # Checkout with full history (the upgrade run needs the release tags)
+      # --------------------------------------------------------------------
+      - name: 📥 Checkout code (full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # --------------------------------------------------------------------
+      # Parse environment variables
+      # --------------------------------------------------------------------
+      - name: 🔧 Parse environment variables
+        uses: ./.github/actions/parse-env
+        with:
+          env-json: ${{ inputs.env-json }}
+
+      # --------------------------------------------------------------------
+      # Setup Go (the migration command usually runs with go run) and MAGE-X
+      # --------------------------------------------------------------------
+      - name: 🏗️ Setup Go with Cache
+        uses: ./.github/actions/setup-go-with-cache
+        with:
+          go-version: ${{ inputs.go-primary-version }}
+          matrix-os: ${{ inputs.primary-runner }}
+          go-primary-version: ${{ inputs.go-primary-version }}
+          go-secondary-version: ${{ inputs.go-primary-version }}
+          go-sum-file: ${{ inputs.go-sum-file }}
+          enable-multi-module: ${{ env.ENABLE_MULTI_MODULE_TESTING }}
+
+      - name: 🔧 Setup MAGE-X
+        uses: ./.github/actions/setup-magex
+        with:
+          magex-version: ${{ env.MAGE_X_VERSION }}
+          runner-os: ${{ inputs.primary-runner }}
+          use-local: ${{ env.MAGE_X_USE_LOCAL }}
+
+      # --------------------------------------------------------------------
+      # Prepare the PostgreSQL service: wait for the server, create the configured
+      # extensions, run the init SQL, and export the connection URL
+      # --------------------------------------------------------------------
+      - name: 🐘 Setup PostgreSQL Service
+        env:
+          MAGE_X_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: magex postgres:setup
+
+      # --------------------------------------------------------------------
+      # Apply the migrations: fresh database, then upgrade from the latest
+      # release tag (annotations and step summary come from magex)
+      # --------------------------------------------------------------------
+      - name: 🐘 Apply migrations (fresh and upgrade)
+        env:
+          MAGE_X_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: magex migrations:apply

@@ -43,6 +43,11 @@ on:
         required: false
         type: string
         default: "skipped"
+      contract-checks-result:
+        description: "Contract checks job result (skipped when no contract check is enabled)"
+        required: false
+        type: string
+        default: "skipped"
       pre-commit-result:
         description: "Pre-commit checks job result"
         required: false
@@ -1088,6 +1093,7 @@ jobs:
           CODE_QUALITY_RESULT: ${{ inputs.code-quality-result }}
           TEST_SUITE_RESULT: ${{ inputs.test-suite-result }}
           BENCHMARKS_RESULT: ${{ inputs.benchmarks-result }}
+          CONTRACT_CHECKS_RESULT: ${{ inputs.contract-checks-result }}
           RELEASE_RESULT: ${{ inputs.release-result }}
         run: |
           # Determine overall workflow status
@@ -1118,6 +1124,10 @@ jobs:
           if [[ "$BENCHMARKS_RESULT" != "success" && "$BENCHMARKS_RESULT" != "skipped" ]]; then
             WORKFLOW_FAILED=true
             FAILED_JOBS="$FAILED_JOBS- ❌ Benchmarks\n"
+          fi
+          if [[ "$CONTRACT_CHECKS_RESULT" != "success" && "$CONTRACT_CHECKS_RESULT" != "skipped" ]]; then
+            WORKFLOW_FAILED=true
+            FAILED_JOBS="$FAILED_JOBS- ❌ Contract Checks\n"
           fi
           if [[ "$RELEASE_RESULT" != "success" && "$RELEASE_RESULT" != "skipped" ]]; then
             WORKFLOW_FAILED=true
@@ -1155,6 +1165,10 @@ jobs:
             # Only show benchmarks if attempted
             if [[ "$BENCHMARKS_RESULT" != "skipped" ]]; then
               echo "| Benchmarks | $([ "$BENCHMARKS_RESULT" = "success" ] && echo "✅ Passed" || echo "❌ Failed") |"
+            fi
+            # Only show contract checks if attempted (opt-in)
+            if [[ "$CONTRACT_CHECKS_RESULT" != "skipped" ]]; then
+              echo "| Contract Checks | $([ "$CONTRACT_CHECKS_RESULT" = "success" ] && echo "✅ Passed" || echo "❌ Failed") |"
             fi
             # Only show release if attempted
             if [[ "$RELEASE_RESULT" != "skipped" ]]; then
@@ -1219,6 +1233,7 @@ jobs:
           IS_FORK_PR: ${{ inputs.is-fork-pr }}
           FORK_SECURITY_MODE: ${{ inputs.fork-security-mode }}
           BENCHMARKS_RESULT: ${{ inputs.benchmarks-result }}
+          CONTRACT_CHECKS_RESULT: ${{ inputs.contract-checks-result }}
           RELEASE_RESULT: ${{ inputs.release-result }}
         run: |
           # Add fork PR specific information if this is a fork PR (collapsed by default)
@@ -1231,7 +1246,7 @@ jobs:
               echo ""
               echo "**Security Mode:** \`$FORK_SECURITY_MODE\`"
               echo ""
-              echo "**Jobs That Ran:** Setup, MAGE-X Testing, Code Quality, Pre-Commit$([ "$BENCHMARKS_RESULT" != "skipped" ] && echo ", Benchmarks")"
+              echo "**Jobs That Ran:** Setup, MAGE-X Testing, Code Quality, Pre-Commit$([ "$BENCHMARKS_RESULT" != "skipped" ] && echo ", Benchmarks")$([ "$CONTRACT_CHECKS_RESULT" != "skipped" ] && echo ", Contract Checks")"
               echo ""
               echo "**Jobs Skipped (Require Secrets):** Security Scans, Test Suite with Coverage, Release"
               echo ""
