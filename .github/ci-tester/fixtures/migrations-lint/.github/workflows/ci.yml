@@ -1,0 +1,131 @@
+# ------------------------------------------------------------------------------------
+#  Guardian Fixture: migrations-lint
+#
+#  Purpose: Exercise `magex migrations:lint`, the squawk migration lint that the
+#  GoFortress contract-checks workflow runs when ENABLE_MIGRATION_LINT=true, in its
+#  default changed-only mode.
+#
+#  Each job builds a throwaway git repository at run time with build-repo.sh: a base
+#  commit, then a commit that adds migrations. MAGE_X_BASE_REF points at the base
+#  commit, so the lint covers exactly the migrations the second commit added.
+#
+#  Jobs:
+#    - unsafe       (MIG-001): adds CREATE INDEX without CONCURRENTLY and a column type
+#                              change; the lint fails on both rules.
+#    - safe         (MIG-002): adds CREATE INDEX CONCURRENTLY and a nullable column;
+#                              the lint passes.
+#    - changed-only (MIG-003): the base already holds the unsafe migration and the
+#                              change adds the safe one; only the new file is linted,
+#                              so the lint passes.
+#
+#  The migrations live in migrations/<set>/ and the jobs pick whole sets, so migration
+#  file names reach the log only through magex.
+#
+#  Maintainer: @mrz1836
+# ------------------------------------------------------------------------------------
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # MAGE-X ref installed by every job: migrations:lint ships in mage-x v1.32.0. This is
+  # the only line to change to test the fixture against another mage-x release or commit.
+  MAGEX_REF: v1.32.0
+
+jobs:
+  unsafe:
+    name: Migration lint (unsafe change)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      - name: Build repository (base, then the unsafe migration)
+        run: bash build-repo.sh "base" "unsafe"
+
+      # The generated repository has no .github/env files, so the settings come from here
+      - name: Lint migrations
+        env:
+          MAGE_X_MIGRATION_PATHS: db/migrations/**/*.sql
+          MAGE_X_MIGRATION_LINT_CHANGED_ONLY: "true"
+        run: |
+          cd "$REPO_DIR"
+          magex migrations:lint
+
+  safe:
+    name: Migration lint (safe change)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      - name: Build repository (base, then the safe migration)
+        run: bash build-repo.sh "base" "safe"
+
+      - name: Lint migrations
+        env:
+          MAGE_X_MIGRATION_PATHS: db/migrations/**/*.sql
+          MAGE_X_MIGRATION_LINT_CHANGED_ONLY: "true"
+        run: |
+          cd "$REPO_DIR"
+          magex migrations:lint
+
+  changed-only:
+    name: Migration lint (changed files only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      # The unsafe migration is already in the base commit, as if it had shipped earlier
+      - name: Build repository (base with the unsafe migration, then the safe one)
+        run: bash build-repo.sh "base unsafe" "safe"
+
+      - name: Lint migrations
+        env:
+          MAGE_X_MIGRATION_PATHS: db/migrations/**/*.sql
+          MAGE_X_MIGRATION_LINT_CHANGED_ONLY: "true"
+        run: |
+          cd "$REPO_DIR"
+          magex migrations:lint

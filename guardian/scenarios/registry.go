@@ -118,6 +118,9 @@ func RegisterAll(r *Registry) {
 
 	// Service (database) scenarios
 	registerDatabaseScenarios(r)
+
+	// Contract check (migration lint and apply) scenarios
+	registerContractScenarios(r)
 }
 
 // Categories returns all available categories.
