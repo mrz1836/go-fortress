@@ -78,6 +78,71 @@ on:
         required: false
         type: string
         default: "true"
+      postgres-enabled:
+        description: "Whether the PostgreSQL service is enabled"
+        required: false
+        type: string
+        default: "false"
+      postgres-image:
+        description: "PostgreSQL Docker image reference (required when postgres-enabled is true)"
+        required: false
+        type: string
+        default: ""
+      postgres-db:
+        description: "PostgreSQL database created at container startup"
+        required: false
+        type: string
+        default: "test"
+      postgres-user:
+        description: "PostgreSQL superuser created at container startup"
+        required: false
+        type: string
+        default: "test"
+      postgres-password:
+        description: "PostgreSQL test password (fixed CI test credential, not a secret)"
+        required: false
+        type: string
+        default: "test"
+      postgres-port:
+        description: "Host port mapped to the PostgreSQL container's 5432"
+        required: false
+        type: string
+        default: "5432"
+      postgres-extensions:
+        description: "Comma-separated PostgreSQL extensions to create"
+        required: false
+        type: string
+        default: ""
+      postgres-init-sql:
+        description: "Comma-separated SQL files to run after the extensions"
+        required: false
+        type: string
+        default: ""
+      postgres-initdb-args:
+        description: "Extra initdb arguments (POSTGRES_INITDB_ARGS)"
+        required: false
+        type: string
+        default: ""
+      postgres-url-env:
+        description: "Environment variable that receives the PostgreSQL connection URL"
+        required: false
+        type: string
+        default: "DATABASE_URL"
+      postgres-health-retries:
+        description: "PostgreSQL health check retry count"
+        required: false
+        type: string
+        default: "10"
+      postgres-health-interval:
+        description: "PostgreSQL health check interval in seconds"
+        required: false
+        type: string
+        default: "2"
+      postgres-health-timeout:
+        description: "PostgreSQL health check timeout in seconds"
+        required: false
+        type: string
+        default: "5"
       go-sum-file:
         description: "Path to go.sum file for dependency verification"
         required: true
@@ -114,6 +179,21 @@ jobs:
         options: ${{ inputs.redis-enabled == 'true' && format('--health-cmd "redis-cli ping" --health-interval {0}s --health-timeout {1}s --health-retries {2}', inputs.redis-health-interval, inputs.redis-health-timeout, inputs.redis-health-retries) || '--entrypoint sh' }}
         ports:
           - ${{ inputs.redis-enabled == 'true' && format('{0}:{0}', inputs.redis-port) || '9999:9999' }}
+
+      # PostgreSQL service container (opt-in via ENABLE_POSTGRES_SERVICE); mirrors
+      # fortress-test-matrix.yml, which documents the options and placeholder in full.
+      # Disabled: idle busybox placeholder whose container-port-only mapping lets Docker
+      # pick a free host port, so it cannot collide with Redis's 9999:9999 placeholder.
+      postgres:
+        image: ${{ inputs.postgres-enabled == 'true' && inputs.postgres-image || 'busybox@sha256:dc2d74b28e4cf8984fa52af1f39bc7c3d9c73760b41a74d629f5d11b1ab28616' }}
+        env:
+          POSTGRES_DB: ${{ inputs.postgres-db }}
+          POSTGRES_USER: ${{ inputs.postgres-user }}
+          POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
+          POSTGRES_INITDB_ARGS: ${{ inputs.postgres-initdb-args }}
+        options: ${{ inputs.postgres-enabled == 'true' && format('--health-cmd "pg_isready -h 127.0.0.1 -U {0} -d {1}" --health-interval {2}s --health-timeout {3}s --health-retries {4} --tmpfs /var/lib/postgresql', inputs.postgres-user, inputs.postgres-db, inputs.postgres-health-interval, inputs.postgres-health-timeout, inputs.postgres-health-retries) || '--entrypoint sh' }}
+        ports:
+          - ${{ inputs.postgres-enabled == 'true' && format('{0}:5432', inputs.postgres-port) || '5432' }}
 
     steps:
       # --------------------------------------------------------------------
@@ -219,6 +299,28 @@ jobs:
           redis-host: ${{ inputs.redis-host }}
           redis-port: ${{ inputs.redis-port }}
           trust-service-health: ${{ inputs.redis-trust-service-health }}
+
+      # --------------------------------------------------------------------
+      # Prepare the PostgreSQL service and export its connection URL
+      # (see the matching step in fortress-test-matrix.yml)
+      # --------------------------------------------------------------------
+      - name: 🐘 Setup PostgreSQL Service
+        if: inputs.postgres-enabled == 'true' && runner.os == 'Linux'
+        env:
+          MAGE_X_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          MAGE_X_POSTGRES_IMAGE: ${{ inputs.postgres-image }}
+          MAGE_X_POSTGRES_DB: ${{ inputs.postgres-db }}
+          MAGE_X_POSTGRES_USER: ${{ inputs.postgres-user }}
+          MAGE_X_POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
+          MAGE_X_POSTGRES_PORT: ${{ inputs.postgres-port }}
+          MAGE_X_POSTGRES_EXTENSIONS: ${{ inputs.postgres-extensions }}
+          MAGE_X_POSTGRES_INIT_SQL: ${{ inputs.postgres-init-sql }}
+          MAGE_X_POSTGRES_INITDB_ARGS: ${{ inputs.postgres-initdb-args }}
+          MAGE_X_POSTGRES_URL_ENV: ${{ inputs.postgres-url-env }}
+          MAGE_X_POSTGRES_HEALTH_RETRIES: ${{ inputs.postgres-health-retries }}
+          MAGE_X_POSTGRES_HEALTH_INTERVAL: ${{ inputs.postgres-health-interval }}
+          MAGE_X_POSTGRES_HEALTH_TIMEOUT: ${{ inputs.postgres-health-timeout }}
+        run: magex postgres:setup
 
       # --------------------------------------------------------------------
       # Start benchmark timer

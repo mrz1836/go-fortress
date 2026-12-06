@@ -679,6 +679,29 @@ The Redis container is a job-level service, so the runner pulls its image before
 </details>
 
 <details>
+<summary><strong><code>PostgreSQL Service Configuration</code></strong></summary>
+<br/>
+
+Optional PostgreSQL service container for tests and benchmarks (off by default; requires MAGE-X v1.32.0+):
+
+```bash
+# In .github/env/90-project.env (defaults live in .github/env/20-postgres.env)
+ENABLE_POSTGRES_SERVICE=true
+MAGE_X_POSTGRES_EXTENSIONS=pgcrypto,citext      # Created before tests run
+MAGE_X_POSTGRES_INIT_SQL=testdata/schema.sql    # Run after the extensions
+```
+
+When enabled, the test-matrix and benchmark jobs start a `postgres` service from `MAGE_X_POSTGRES_IMAGE` (one digest-pinned version, `postgres:18.7` by default; override the image to change it) with its data directory on tmpfs. A setup step runs `magex postgres:setup`, which waits for the server, creates the extensions, runs the init SQL, and exports the connection URL for the tests:
+
+```bash
+DATABASE_URL=postgres://test:test@127.0.0.1:5432/test?sslmode=disable
+```
+
+The database, user, password, host port, initdb arguments, URL variable name (`MAGE_X_POSTGRES_URL_ENV`), and health checks (`MAGE_X_POSTGRES_HEALTH_*`, whole seconds) are configurable. The `test` password is a fixed credential for a throwaway CI database, not a secret. Service containers only run on Linux runners. When disabled, the jobs run only an idle placeholder container in the service slot.
+
+</details>
+
+<details>
 <summary><strong><code>Multi-Module Support</code></strong></summary>
 <br/>
 

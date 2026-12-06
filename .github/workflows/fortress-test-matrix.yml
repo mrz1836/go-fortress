@@ -7,10 +7,10 @@
 #  This workflow handles:
 #    - Linux test execution (any Linux runner; ubuntu-* by default). Windows and
 #      macOS are NOT supported: every step here is bash-only AND the test-go job
-#      declares a Linux service container, which only runs on Linux runners. The
-#      preflight rejects non-Linux (windows*/macos*) runners. Do not add
-#      windows/macos runners without restructuring the job (separate no-services
-#      job) and adding shells.
+#      declares Linux service containers (redis and postgres), which only run on
+#      Linux runners. The preflight rejects non-Linux (windows*/macos*) runners. Do
+#      not add windows/macos runners without restructuring the job (separate
+#      no-services job) and adding shells.
 #    - Multiple Go version testing (primary, secondary)
 #    - Race detection and code coverage
 #    - Native CI mode for GitHub annotations and JSONL output
@@ -98,6 +98,71 @@ on:
         required: false
         type: string
         default: "true"
+      postgres-enabled:
+        description: "Whether the PostgreSQL service is enabled"
+        required: false
+        type: string
+        default: "false"
+      postgres-image:
+        description: "PostgreSQL Docker image reference (required when postgres-enabled is true)"
+        required: false
+        type: string
+        default: ""
+      postgres-db:
+        description: "PostgreSQL database created at container startup"
+        required: false
+        type: string
+        default: "test"
+      postgres-user:
+        description: "PostgreSQL superuser created at container startup"
+        required: false
+        type: string
+        default: "test"
+      postgres-password:
+        description: "PostgreSQL test password (fixed CI test credential, not a secret)"
+        required: false
+        type: string
+        default: "test"
+      postgres-port:
+        description: "Host port mapped to the PostgreSQL container's 5432"
+        required: false
+        type: string
+        default: "5432"
+      postgres-extensions:
+        description: "Comma-separated PostgreSQL extensions to create"
+        required: false
+        type: string
+        default: ""
+      postgres-init-sql:
+        description: "Comma-separated SQL files to run after the extensions"
+        required: false
+        type: string
+        default: ""
+      postgres-initdb-args:
+        description: "Extra initdb arguments (POSTGRES_INITDB_ARGS)"
+        required: false
+        type: string
+        default: ""
+      postgres-url-env:
+        description: "Environment variable that receives the PostgreSQL connection URL"
+        required: false
+        type: string
+        default: "DATABASE_URL"
+      postgres-health-retries:
+        description: "PostgreSQL health check retry count"
+        required: false
+        type: string
+        default: "10"
+      postgres-health-interval:
+        description: "PostgreSQL health check interval in seconds"
+        required: false
+        type: string
+        default: "2"
+      postgres-health-timeout:
+        description: "PostgreSQL health check timeout in seconds"
+        required: false
+        type: string
+        default: "5"
       go-sum-file:
         description: "Path to go.sum file for dependency verification"
         required: true
@@ -115,8 +180,8 @@ jobs:
   # Preflight: validate the caller-provided test matrix on a Linux runner
   #
   # This gates test-go (via `needs`) so an unsupported Windows runner fails fast with a
-  # clear message BEFORE test-go is scheduled. test-go declares a service container
-  # (redis, or a busybox placeholder when Redis is disabled), and GitHub initializes
+  # clear message BEFORE test-go is scheduled. test-go declares service containers
+  # (redis and postgres, each a busybox placeholder when disabled), and GitHub initializes
   # service containers during job setup — a phase that runs before every step and fails
   # on Windows (service containers are Linux-only). An in-step guard inside test-go
   # therefore cannot reliably run first; this preflight can, because a failed `needs`
@@ -182,8 +247,8 @@ jobs:
 
           # Collect every runner OS from both include-based and classic matrix shapes,
           # then reject any non-Linux runner. This workflow is bash-only AND the
-          # test-go job unconditionally declares a service container (redis, or a
-          # busybox placeholder when disabled). Service containers require Docker and
+          # test-go job unconditionally declares service containers (redis and postgres,
+          # each a busybox placeholder when disabled). Service containers require Docker and
           # only run on Linux runners, so a macOS or Windows leg would fail at job
           # setup ("Initialize containers") before any step runs.
           UNSUPPORTED=$(jq -r '
@@ -231,6 +296,27 @@ jobs:
         options: ${{ inputs.redis-enabled == 'true' && format('--health-cmd "redis-cli ping" --health-interval {0}s --health-timeout {1}s --health-retries {2}', inputs.redis-health-interval, inputs.redis-health-timeout, inputs.redis-health-retries) || '--entrypoint sh' }}
         ports:
           - ${{ inputs.redis-enabled == 'true' && format('{0}:{0}', inputs.redis-port) || '9999:9999' }}
+
+      # PostgreSQL service container (opt-in via ENABLE_POSTGRES_SERVICE)
+      # Enabled: the configured, digest-pinned image. The health check goes over TCP
+      # (-h 127.0.0.1) because the image's first-start init server listens only on the
+      # Unix socket, so the job waits for the final server. PGDATA lives under
+      # /var/lib/postgresql (PostgreSQL 18+ images), mounted as tmpfs: faster, and
+      # nothing persists. Health interval/timeout inputs are whole seconds.
+      # Disabled: the same idle busybox placeholder Redis uses. Its port entry names only
+      # the container port, so Docker picks a free host port: it can never collide with
+      # Redis's 9999:9999 placeholder or anything else on the runner (an entry is still
+      # needed because each `ports` item must be a non-empty string).
+      postgres:
+        image: ${{ inputs.postgres-enabled == 'true' && inputs.postgres-image || 'busybox@sha256:dc2d74b28e4cf8984fa52af1f39bc7c3d9c73760b41a74d629f5d11b1ab28616' }}
+        env:
+          POSTGRES_DB: ${{ inputs.postgres-db }}
+          POSTGRES_USER: ${{ inputs.postgres-user }}
+          POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
+          POSTGRES_INITDB_ARGS: ${{ inputs.postgres-initdb-args }}
+        options: ${{ inputs.postgres-enabled == 'true' && format('--health-cmd "pg_isready -h 127.0.0.1 -U {0} -d {1}" --health-interval {2}s --health-timeout {3}s --health-retries {4} --tmpfs /var/lib/postgresql', inputs.postgres-user, inputs.postgres-db, inputs.postgres-health-interval, inputs.postgres-health-timeout, inputs.postgres-health-retries) || '--entrypoint sh' }}
+        ports:
+          - ${{ inputs.postgres-enabled == 'true' && format('{0}:5432', inputs.postgres-port) || '5432' }}
 
     steps:
       # --------------------------------------------------------------------
@@ -315,6 +401,30 @@ jobs:
           redis-host: ${{ inputs.redis-host }}
           redis-port: ${{ inputs.redis-port }}
           trust-service-health: ${{ inputs.redis-trust-service-health }}
+
+      # --------------------------------------------------------------------
+      # Prepare the PostgreSQL service and export its connection URL
+      # magex postgres:setup waits for the server (pg_isready via docker exec into
+      # the service container), creates the configured extensions, runs the init SQL,
+      # and writes the URL to $GITHUB_ENV under MAGE_X_POSTGRES_URL_ENV.
+      # --------------------------------------------------------------------
+      - name: 🐘 Setup PostgreSQL Service
+        if: inputs.postgres-enabled == 'true' && runner.os == 'Linux'
+        env:
+          MAGE_X_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          MAGE_X_POSTGRES_IMAGE: ${{ inputs.postgres-image }}
+          MAGE_X_POSTGRES_DB: ${{ inputs.postgres-db }}
+          MAGE_X_POSTGRES_USER: ${{ inputs.postgres-user }}
+          MAGE_X_POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
+          MAGE_X_POSTGRES_PORT: ${{ inputs.postgres-port }}
+          MAGE_X_POSTGRES_EXTENSIONS: ${{ inputs.postgres-extensions }}
+          MAGE_X_POSTGRES_INIT_SQL: ${{ inputs.postgres-init-sql }}
+          MAGE_X_POSTGRES_INITDB_ARGS: ${{ inputs.postgres-initdb-args }}
+          MAGE_X_POSTGRES_URL_ENV: ${{ inputs.postgres-url-env }}
+          MAGE_X_POSTGRES_HEALTH_RETRIES: ${{ inputs.postgres-health-retries }}
+          MAGE_X_POSTGRES_HEALTH_INTERVAL: ${{ inputs.postgres-health-interval }}
+          MAGE_X_POSTGRES_HEALTH_TIMEOUT: ${{ inputs.postgres-health-timeout }}
+        run: magex postgres:setup
 
       # --------------------------------------------------------------------
       # Start test timer
