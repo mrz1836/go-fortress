@@ -36,7 +36,8 @@
 #    On fork PRs, private module auth is skipped but jobs still run for public dependencies.
 #
 #  FORK-SAFE (No secrets at all - opt-in, skipped unless a check is enabled):
-#    ✅ contract-checks (migration lint and apply checks, OpenAPI breaking check and lint)
+#    ✅ contract-checks (migration lint and apply checks, OpenAPI breaking check and lint,
+#       generated-code drift check)
 #
 #  FORK-UNSAFE (Skipped on fork PRs - require secrets):
 #    ⛔ security (OSSI_TOKEN, OSSI_USERNAME, GITLEAKS_LICENSE)
@@ -355,9 +356,11 @@ jobs:
   # Migration lint (ENABLE_MIGRATION_LINT) and migration apply check
   # (ENABLE_MIGRATION_APPLY_CHECK), configured in .github/env/10-migrations.env, and
   # the OpenAPI breaking-change check (ENABLE_OPENAPI_BREAKING_CHECK) and lint
-  # (ENABLE_OPENAPI_LINT), configured in .github/env/10-openapi.env. With every switch
-  # off, setup reports contract-checks-enabled=false and this job is skipped, which
-  # status-check treats as passing.
+  # (ENABLE_OPENAPI_LINT), configured in .github/env/10-openapi.env, and the
+  # generated-code drift check (ENABLE_GENERATED_CODE_CHECK), configured in
+  # .github/env/10-generate.env. With every switch off, setup reports
+  # contract-checks-enabled=false and this job is skipped, which status-check treats
+  # as passing.
   # ----------------------------------------------------------------------------------
   contract-checks:
     name: 🧾 Contract Checks
@@ -379,6 +382,7 @@ jobs:
       migration-apply-enabled: ${{ needs.setup.outputs.migration-apply-enabled }}
       openapi-breaking-enabled: ${{ needs.setup.outputs.openapi-breaking-enabled }}
       openapi-lint-enabled: ${{ needs.setup.outputs.openapi-lint-enabled }}
+      generated-code-enabled: ${{ needs.setup.outputs.generated-code-enabled }}
       postgres-image: ${{ needs.setup.outputs.postgres-image }}
       postgres-db: ${{ needs.setup.outputs.postgres-db }}
       postgres-user: ${{ needs.setup.outputs.postgres-user }}
