@@ -142,6 +142,12 @@ jobs:
   # downloads at the pinned version and verifies against the pinned SHA-256 digest.
   # By default only the migrations changed against the pull request base are linted
   # (MAGE_X_MIGRATION_LINT_CHANGED_ONLY), so the checkout needs the full history.
+  #
+  # Tag pushes skip the lint, with a notice: a push that creates a tag has no
+  # comparison base (its "before" commit is all zeros, and actions/checkout sets no
+  # origin/HEAD), so magex would lint every migration, including ones that shipped
+  # before the lint was enabled. The pull request and the default-branch push that
+  # brought the release's migrations in have already linted them.
   # ----------------------------------------------------------------------------------
   migrations-lint:
     name: 🧾 Migration Lint
@@ -152,9 +158,25 @@ jobs:
       contents: read
     steps:
       # --------------------------------------------------------------------
+      # Tag pushes: explain the skip in the log and the job summary
+      # --------------------------------------------------------------------
+      - name: ⏭️ Skip the migration lint on a tag push
+        if: github.ref_type == 'tag'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          echo "::notice title=Migration lint skipped::$REF_NAME is a tag push, which has no comparison base; the pull request and the default-branch push already linted these migrations."
+          {
+            echo "### ⏭️ Migration lint skipped"
+            echo ""
+            echo "\`$REF_NAME\` is a tag push. A new tag has no comparison base, so the lint would check every migration, including ones that shipped before the lint was enabled. The pull request and the default-branch push that brought this release's migrations in have already linted them."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # --------------------------------------------------------------------
       # Checkout with full history (the changed-only base must be present)
       # --------------------------------------------------------------------
       - name: 📥 Checkout code (full history)
+        if: github.ref_type != 'tag'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -164,6 +186,7 @@ jobs:
       # Parse environment variables
       # --------------------------------------------------------------------
       - name: 🔧 Parse environment variables
+        if: github.ref_type != 'tag'
         uses: ./.github/actions/parse-env
         with:
           env-json: ${{ inputs.env-json }}
@@ -172,6 +195,7 @@ jobs:
       # Setup Go and MAGE-X
       # --------------------------------------------------------------------
       - name: 🏗️ Setup Go with Cache
+        if: github.ref_type != 'tag'
         uses: ./.github/actions/setup-go-with-cache
         with:
           go-version: ${{ inputs.go-primary-version }}
@@ -182,6 +206,7 @@ jobs:
           enable-multi-module: ${{ env.ENABLE_MULTI_MODULE_TESTING }}
 
       - name: 🔧 Setup MAGE-X
+        if: github.ref_type != 'tag'
         uses: ./.github/actions/setup-magex
         with:
           magex-version: ${{ env.MAGE_X_VERSION }}
@@ -194,6 +219,7 @@ jobs:
       # --------------------------------------------------------------------
       - name: 💾 Restore MAGE-X tools (squawk)
         id: magex-tools
+        if: github.ref_type != 'tag'
         uses: ./.github/actions/cache-magex-tools
         with:
           cache-name: migrations-lint
@@ -209,11 +235,13 @@ jobs:
       # Lint the migrations (annotations and step summary come from magex)
       # --------------------------------------------------------------------
       - name: 🧾 Lint migrations (squawk)
+        if: github.ref_type != 'tag'
         run: magex migrations:lint
 
       # --------------------------------------------------------------------
       # Save squawk, also when the lint failed (not after a cancellation, and
-      # not after an exact cache hit, since a cache entry cannot be replaced)
+      # not after an exact cache hit, since a cache entry cannot be replaced;
+      # skipped on a tag push, where the restore step did not run)
       # --------------------------------------------------------------------
       - name: 💾 Save MAGE-X tools (squawk)
         if: ${{ !cancelled() && steps.magex-tools.outcome == 'success' && steps.magex-tools.outputs.cache-hit != 'true' }}
@@ -232,18 +260,24 @@ jobs:
   # comparison of the two, which catches an edit to a released migration (the upgrade
   # skips files it already applied). pg_dump runs in the service container through
   # MAGE_X_POSTGRES_CONTAINER. Each scratch database must gain at least one table.
+  # The scratch databases get the configured MAGE_X_POSTGRES_EXTENSIONS, but not the
+  # MAGE_X_POSTGRES_INIT_SQL files, which may create tables of their own.
   #
   # The PostgreSQL service is always on in this job (the check needs it) and uses the
   # configured image, credentials, port, and health check from 20-postgres.env,
   # declared like the one in fortress-test-matrix.yml. Service containers only run on
   # Linux runners; setup-config rejects a macOS or Windows PRIMARY_RUNNER when this
   # check is enabled. The job installs no pinned MAGE-X tools, so it has no tool cache.
+  #
+  # Timeout: the command runs three times (fresh, at the release, and at HEAD), each
+  # limited by MAGE_X_MIGRATE_TIMEOUT (10m by default), on top of the setup steps and
+  # the schema comparison, so 45 minutes leaves room for all three to use most of it.
   # ----------------------------------------------------------------------------------
   migrations-apply:
     name: 🐘 Migration Apply Check
     if: inputs.migration-apply-enabled == 'true'
     runs-on: ${{ inputs.primary-runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     services:
