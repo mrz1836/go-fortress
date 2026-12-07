@@ -209,9 +209,9 @@ const (
 [CI/Generated code check (stale)]   ❗  ::error file=go.sum,title=generated code drift::added (untracked) by ` + magexGenerate + `
 [CI/Generated code check (stale)]   | ❌ Error: generated files need to be regenerated: ` + magexGenerate + ` changed 1 file; run ` + magexGenerate + ` and commit the result`
 	// generateDirtyTreeOutput is a failure before generation, which must not pass GEN-001.
-	generateDirtyTreeOutput = `[CI/Generated code check (stale)]   | 00:10:41 [ERROR] generate:check needs a clean working tree; commit or stash these changes first:
+	generateDirtyTreeOutput = `[CI/Generated code check (stale)]   | 00:10:41 [ERROR] generate:check needs a clean working tree; commit, stash, or discard these changes first:
 [CI/Generated code check (stale)]   |   ?? notes.txt
-[CI/Generated code check (stale)]   | ❌ Error: working tree is not clean: commit or stash 1 file before running generate:check`
+[CI/Generated code check (stale)]   | ❌ Error: working tree is not clean: commit, stash, or discard 1 file before running generate:check`
 	// generateSkippedOutput passes without the generator running (as when magex finds
 	// no directive), so it must not pass GEN-002.
 	generateSkippedOutput = `[CI/Generated code check (fresh)]   | ✅ Generated code is up to date: ` + magexGenerate + ` changed no files`
