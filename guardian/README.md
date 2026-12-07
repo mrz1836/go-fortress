@@ -54,7 +54,7 @@ Runs static validation plus fast failure scenarios.
 magex ci:verify
 ```
 
-Executes all 50 scenarios for comprehensive pre-merge validation.
+Executes all 52 scenarios for comprehensive pre-merge validation.
 
 ### List Scenarios
 
@@ -183,7 +183,7 @@ exceptions:
 - **Config**: MATRIX-001, ENV-001, CACHE-001/002, WORKFLOW-001/002, ACTION-001/002
 - **Supply Chain**: SLSA-001 to SLSA-003
 - **Services**: PG-001/002 (PostgreSQL service on/off; PG-001 installs the MAGE-X release in the fixture's `MAGEX_REF`)
-- **Tooling**: MIG-001 to MIG-003 (migration lint with squawk: unsafe, safe, changed-only), MIG-004 to MIG-006 (migration apply check: fresh, upgrade, and schema comparison passing; broken migration; edited released migration), OAS-001 to OAS-006 (OpenAPI breaking check with oasdiff: not allowed, then allowed by a major version bump, pre-v1, a path version bump, and the ignore file, and an additive change), OAS-007 (OpenAPI lint with vacuum); each installs the MAGE-X release in its fixture's `MAGEX_REF`
+- **Tooling**: MIG-001 to MIG-003 (migration lint with squawk: unsafe, safe, changed-only), MIG-004 to MIG-006 (migration apply check: fresh, upgrade, and schema comparison passing; broken migration; edited released migration), OAS-001 to OAS-006 (OpenAPI breaking check with oasdiff: not allowed, then allowed by a major version bump, pre-v1, a path version bump, and the ignore file, and an additive change), OAS-007 (OpenAPI lint with vacuum), GEN-001/002 (generated-code drift check: stale, fresh); each installs the MAGE-X release in its fixture's `MAGEX_REF`
 - **Pass Cases**: PASS-001/002
 
 ## Creating Custom Scenarios

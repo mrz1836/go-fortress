@@ -476,6 +476,7 @@ jobs:
                   PG-*) CATEGORY="Services" ;;
                   MIG-*) CATEGORY="Tooling" ;;
                   OAS-*) CATEGORY="Tooling" ;;
+                  GEN-*) CATEGORY="Tooling" ;;
                 esac
 
                 # Format duration (convert milliseconds to human-readable format)

@@ -1,0 +1,102 @@
+# ------------------------------------------------------------------------------------
+#  Guardian Fixture: generate-drift
+#
+#  Purpose: Exercise `magex generate:check`, the generated-code drift check that the
+#  GoFortress contract-checks workflow runs when ENABLE_GENERATED_CODE_CHECK=true: the
+#  generation command (`magex generate`, which runs go generate in every module) runs
+#  on a clean checkout, and any file it changes fails the check.
+#
+#  The fixture module is a tiny package whose version.go runs internal/gen through a
+#  go:generate directive; the generator writes version_gen.go from version.txt and
+#  prints one line saying so. Each job builds a throwaway git repository at run time
+#  with build-repo.sh, so the committed fixture itself always holds fresh generated
+#  code and stays clean for this repository's own checks.
+#
+#  Jobs:
+#    - stale (GEN-001): version.txt was bumped without regenerating; the check fails
+#                       and names the out-of-date file.
+#    - fresh (GEN-002): the generated file matches version.txt; the check passes.
+#
+#  Maintainer: @mrz1836
+# ------------------------------------------------------------------------------------
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # MAGE-X ref installed by every job: generate:check ships in mage-x v1.32.0. This is
+  # the only line to change to test the fixture against another mage-x release or commit.
+  MAGEX_REF: v1.32.0
+
+jobs:
+  stale:
+    name: Generated code check (stale)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      - name: Build repository (version bumped without regenerating)
+        run: bash build-repo.sh stale
+
+      # The generated repository has no .github/env files, so the settings come from
+      # here: the defaults in 10-generate.env
+      - name: Check generated code
+        env:
+          MAGE_X_GENERATE_COMMAND: magex generate
+          MAGE_X_GENERATE_TOOLS: ""
+          MAGE_X_GENERATE_DIFF_LINES: "200"
+          MAGE_X_GENERATE_TIMEOUT: 10m
+        run: |
+          cd "$REPO_DIR"
+          magex generate:check
+
+  fresh:
+    name: Generated code check (fresh)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      - name: Build repository (generated code up to date)
+        run: bash build-repo.sh fresh
+
+      - name: Check generated code
+        env:
+          MAGE_X_GENERATE_COMMAND: magex generate
+          MAGE_X_GENERATE_TOOLS: ""
+          MAGE_X_GENERATE_DIFF_LINES: "200"
+          MAGE_X_GENERATE_TIMEOUT: 10m
+        run: |
+          cd "$REPO_DIR"
+          magex generate:check
