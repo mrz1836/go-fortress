@@ -195,6 +195,18 @@ Each run of the command is limited by `MAGE_X_MIGRATE_TIMEOUT`, so the job's 45-
 
 Each scratch database is created empty and then gets the extensions in `MAGE_X_POSTGRES_EXTENSIONS`, like the test database. It does not get the `MAGE_X_POSTGRES_INIT_SQL` files, which may create tables and would hide a command that applies nothing; those files run only in `MAGE_X_POSTGRES_DB`, where `postgres:setup` applies them. The scratch databases are dropped with `DROP DATABASE ... WITH (FORCE)`, which needs PostgreSQL 13 or newer.
 
+Locally:
+
+```bash
+magex postgres:up                         # apply connects with the MAGE_X_POSTGRES_* settings itself
+magex migrations:apply
+magex migrations:apply fresh-only=true    # skip the upgrade phase
+magex migrations:apply base=v1.4.0        # upgrade from a specific branch, tag, or commit
+magex postgres:down
+```
+
+The upgrade phase needs the release tags (`git fetch --tags`). Two `migrations:apply` runs against the same server at the same time interfere, because the scratch database names are fixed.
+
 #### Schema comparison exclusions
 
 `MAGE_X_MIGRATE_SCHEMA_EXCLUDE` lists the tables the comparison leaves out, comma-separated, as bare names (matched in every schema) or `schema.table`, with `*` and `?` wildcards. Unset, it is the bookkeeping tables of common migration tools, whose definition can change with the tool's version without any migration changing:
@@ -212,18 +224,6 @@ Each scratch database is created empty and then gets the extensions in `MAGE_X_P
 | `migrations`                  | Laravel, TypeORM, and others           |
 
 A value replaces that list (`schema_migrations,audit.*_log`, say), and an empty value compares every table. `10-migrations.env` leaves the variable unset on purpose, because an empty value there would turn the default list off; set it in `90-project.env` only when you need to.
-
-Locally:
-
-```bash
-magex postgres:up                         # apply connects with the MAGE_X_POSTGRES_* settings itself
-magex migrations:apply
-magex migrations:apply fresh-only=true    # skip the upgrade phase
-magex migrations:apply base=v1.4.0        # upgrade from a specific branch, tag, or commit
-magex postgres:down
-```
-
-The upgrade phase needs the release tags (`git fetch --tags`). Two `migrations:apply` runs against the same server at the same time interfere, because the scratch database names are fixed.
 
 <br>
 
