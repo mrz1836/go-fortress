@@ -244,8 +244,8 @@ Test your CI pipelines before pushing. Guardian provides a Go-native framework f
       <td>Run GitHub Actions locally via <code>nektos/act</code></td>
     </tr>
     <tr>
-      <td><strong>📋 37 Scenarios</strong></td>
-      <td>Pre-built test cases for quality, security, fork safety, supply chain, and service containers</td>
+      <td><strong>📋 43 Scenarios</strong></td>
+      <td>Pre-built test cases for quality, security, fork safety, supply chain, service containers, and migration checks</td>
     </tr>
     <tr>
       <td><strong>🔒 Policy Engine</strong></td>
@@ -258,7 +258,7 @@ Test your CI pipelines before pushing. Guardian provides a Go-native framework f
 ```bash
 magex ci:static    # Static validation (no Docker required)
 magex ci:test      # Quick test with fast scenarios
-magex ci:verify    # Full 37-scenario verification
+magex ci:verify    # Full 43-scenario verification
 ```
 
 See **[guardian/README.md](guardian/README.md)** for complete documentation.
@@ -315,7 +315,7 @@ With 230+ knobs to turn and switches to flip, you're the architect of your own C
 
 ### 📐 Workflow Architecture
 
-Witness the symphony of 14 specialized fortress workflows performing in perfect harmony. Each component knows its role, executes with precision, and passes the baton seamlessly—like a well-oiled machine, but cooler.
+Witness the symphony of 15 specialized fortress workflows performing in perfect harmony. Each component knows its role, executes with precision, and passes the baton seamlessly—like a well-oiled machine, but cooler.
 
 ```
                           🏰 GoFortress Pipeline
@@ -353,7 +353,7 @@ Witness the symphony of 14 specialized fortress workflows performing in perfect 
 <summary><strong><code>Detailed Workflow Architecture</code></strong></summary>
 <br/>
 
-**14 Fortress Workflows + 7 Utility Workflows:**
+**15 Fortress Workflows + 7 Utility Workflows:**
 
 ```
 fortress.yml (Main Orchestrator)
@@ -398,6 +398,10 @@ fortress.yml (Main Orchestrator)
 ├── benchmarks ───────────────────► fortress-benchmarks.yml
 │                                   • Modes: quick/normal/full
 │                                   • Non-blocking (optional)
+│
+├── contract-checks ──────────────► fortress-contract-checks.yml
+│   ├── migrations-lint             • squawk migration lint (opt-in)
+│   └── migrations-apply            • Fresh, upgrade, schema check (opt-in)
 │
 ├── status-check ─────────────────► Final validation (always runs)
 │
@@ -549,6 +553,7 @@ GoFortress automatically detects fork PRs and routes jobs safely:
 - `setup`, `warm-cache` — Infrastructure setup
 - `code-quality`, `pre-commit` — Linting and formatting
 - `benchmarks` — Performance testing
+- `contract-checks` — Migration lint and apply checks (opt-in; no secrets at all)
 
 **Fork-Unsafe Jobs** (skipped on forks):
 - `security` — Requires `OSSI_TOKEN`, `GITLEAKS_LICENSE`
@@ -698,6 +703,27 @@ DATABASE_URL=postgres://test:test@127.0.0.1:5432/test?sslmode=disable
 ```
 
 The database, user, password, host port, initdb arguments, URL variable name (`MAGE_X_POSTGRES_URL_ENV`), and health checks (`MAGE_X_POSTGRES_HEALTH_*`, whole seconds) are configurable. The `test` password is a fixed credential for a throwaway CI database, not a secret. Service containers only run on Linux runners. When disabled, the jobs run only an idle placeholder container in the service slot.
+
+</details>
+
+<details>
+<summary><strong><code>Contract Checks (Database Migrations)</code></strong></summary>
+<br/>
+
+Optional checks for PostgreSQL schema migrations, run by the `contract-checks` job (`fortress-contract-checks.yml`; off by default; requires MAGE-X v1.32.0+):
+
+```bash
+# In .github/env/90-project.env (defaults live in .github/env/10-migrations.env)
+ENABLE_MIGRATION_LINT=true                        # magex migrations:lint (squawk)
+ENABLE_MIGRATION_APPLY_CHECK=true                 # magex migrations:apply
+MAGE_X_MIGRATION_PATHS=db/migrations/**/*.sql     # Comma-separated globs
+MAGE_X_MIGRATE_COMMAND="go run ./cmd/migrate"     # Required by the apply check
+```
+
+- **Migration lint** runs [squawk](https://github.com/sbdchd/squawk), downloaded by MAGE-X at a pinned version and verified against pinned SHA-256 digests, on the migrations changed against the pull request base (`MAGE_X_MIGRATION_LINT_CHANGED_ONLY=false` lints them all). It fails on statements that are unsafe on a live database, such as `CREATE INDEX` without `CONCURRENTLY` or a column type change, and reports each finding as an annotation titled `squawk/<rule>`.
+- **Migration apply check** starts a PostgreSQL service from the `20-postgres.env` settings (no need for `ENABLE_POSTGRES_SERVICE`) and runs `MAGE_X_MIGRATE_COMMAND`, which gets the scratch database URL in `DATABASE_URL`, in three phases: on a fresh database; as an upgrade from the latest release tag below `HEAD` (`MAGE_X_MIGRATE_BASE_REF` overrides the starting point); and a `pg_dump --schema-only` comparison of the two databases (`MAGE_X_MIGRATE_SCHEMA_COMPARE`), which catches edits to migrations that were already released. Each scratch database must gain at least one table. It needs a Linux `PRIMARY_RUNNER`. To pass the URL as an argument, single-quote the setting so it expands when the command runs, not when the env files load: `MAGE_X_MIGRATE_COMMAND='migrate -path db/migrations -database ${DATABASE_URL} up'`.
+
+The job takes no secrets and has read-only access, so it also runs on fork pull requests. With both switches off it is skipped and the rest of the pipeline is unchanged; when it runs, a failure blocks the `🎯 All Tests Passed` check.
 
 </details>
 

@@ -54,7 +54,7 @@ Runs static validation plus fast failure scenarios.
 magex ci:verify
 ```
 
-Executes all 37 scenarios for comprehensive pre-merge validation.
+Executes all 43 scenarios for comprehensive pre-merge validation.
 
 ### List Scenarios
 
@@ -183,6 +183,7 @@ exceptions:
 - **Config**: MATRIX-001, ENV-001, CACHE-001/002, WORKFLOW-001/002, ACTION-001/002
 - **Supply Chain**: SLSA-001 to SLSA-003
 - **Services**: PG-001/002 (PostgreSQL service on/off; PG-001 installs the MAGE-X release in the fixture's `MAGEX_REF`)
+- **Tooling**: MIG-001 to MIG-003 (migration lint with squawk: unsafe, safe, changed-only), MIG-004 to MIG-006 (migration apply check: fresh, upgrade, and schema comparison passing; broken migration; edited released migration); each installs the MAGE-X release in its fixture's `MAGEX_REF`
 - **Pass Cases**: PASS-001/002
 
 ## Creating Custom Scenarios

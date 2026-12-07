@@ -1,0 +1,110 @@
+# ------------------------------------------------------------------------------------
+#  Cache MAGE-X Tools Composite Action (GoFortress)
+#
+#  Purpose: Restore (and, after a successful job, save) the directories where MAGE-X
+#  keeps the pinned tools it installs for a job: prebuilt release binaries under
+#  <cache>/magex/tools and go-installed tools under <cache>/magex/gotools.
+#
+#  The key covers the runner OS and architecture plus a hash of the effective pin
+#  values (the job's tool versions and SHA-256 digests, and MAGE_X_VERSION), read
+#  from the environment that parse-env set up, so 90-project.env overrides count.
+#  Changing any pin starts a fresh cache. MAGE-X verifies every cached binary
+#  against its pinned digest before it runs it, so a restored cache is never
+#  trusted blindly.
+#
+#  Usage:
+#    - uses: ./.github/actions/cache-magex-tools
+#      with:
+#        cache-name: migrations-lint
+#        pin-vars: |
+#          MAGE_X_SQUAWK_VERSION
+#          MAGE_X_SQUAWK_SHA256_LINUX_AMD64
+#
+#  Maintainer: @mrz1836
+#
+# ------------------------------------------------------------------------------------
+
+name: "Cache MAGE-X Tools"
+description: "Cache the MAGE-X pinned-tool directories, keyed on the runner and the effective tool pins"
+
+inputs:
+  cache-name:
+    description: "Short name for this job's tool set, used in the cache key (lowercase letters, digits, hyphens)"
+    required: true
+  pin-vars:
+    description: "Names of the environment variables that pin the job's tools, one per line or space-separated; MAGE_X_VERSION is always included"
+    required: true
+
+outputs:
+  cache-hit:
+    description: "Whether the tool cache was restored from an exact key match (true/false)"
+    value: ${{ steps.tool-cache.outputs.cache-hit }}
+
+runs:
+  using: "composite"
+  steps:
+    # --------------------------------------------------------------------
+    # Resolve the cache directory and build the key from the effective pins
+    # --------------------------------------------------------------------
+    - name: 🔑 Compute MAGE-X tool cache key
+      id: tool-cache-key
+      shell: bash
+      env:
+        CACHE_NAME: ${{ inputs.cache-name }}
+        PIN_VARS: ${{ inputs.pin-vars }}
+      run: |
+        set -euo pipefail
+
+        if [[ ! "$CACHE_NAME" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+          echo "::error title=Invalid cache-name::cache-name must contain only lowercase letters, digits, and hyphens (got: $CACHE_NAME)"
+          exit 1
+        fi
+
+        # MAGE-X keeps its tools under os.UserCacheDir()/magex. The GoFortress jobs run
+        # bash on Linux and macOS runners only.
+        case "$RUNNER_OS" in
+          Linux) CACHE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/magex" ;;
+          macOS) CACHE_ROOT="$HOME/Library/Caches/magex" ;;
+          *)
+            echo "::error title=Unsupported runner::No MAGE-X cache location is known for RUNNER_OS=$RUNNER_OS"
+            exit 1
+            ;;
+        esac
+
+        # Hash "NAME=value" for every pin, in a fixed order. Unset pins hash as empty, so
+        # adding one later still changes the key.
+        PINS=""
+        for name in MAGE_X_VERSION $PIN_VARS; do
+          if [[ ! "$name" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+            echo "::error title=Invalid pin-vars::Not an environment variable name: $name"
+            exit 1
+          fi
+          PINS+="$name=${!name-}"$'\n'
+        done
+        if command -v sha256sum >/dev/null 2>&1; then
+          PIN_HASH=$(printf '%s' "$PINS" | sha256sum | cut -c1-16)
+        else
+          PIN_HASH=$(printf '%s' "$PINS" | shasum -a 256 | cut -c1-16)
+        fi
+
+        echo "📋 Tool pins for $CACHE_NAME:"
+        printf '%s' "$PINS" | sed 's/^/   • /'
+        echo "📁 Cache directory: $CACHE_ROOT"
+
+        {
+          echo "tools-dir=$CACHE_ROOT/tools"
+          echo "gotools-dir=$CACHE_ROOT/gotools"
+          echo "key=magex-tools-$CACHE_NAME-$RUNNER_OS-$RUNNER_ARCH-$PIN_HASH"
+        } >> "$GITHUB_OUTPUT"
+
+    # --------------------------------------------------------------------
+    # Restore the tools now; actions/cache saves them when the job succeeds
+    # --------------------------------------------------------------------
+    - name: 💾 Restore MAGE-X tool cache
+      id: tool-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.tool-cache-key.outputs.tools-dir }}
+          ${{ steps.tool-cache-key.outputs.gotools-dir }}
+        key: ${{ steps.tool-cache-key.outputs.key }}

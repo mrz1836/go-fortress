@@ -1,0 +1,302 @@
+# ------------------------------------------------------------------------------------
+#  Guardian Fixture: migrations-apply
+#
+#  Purpose: Exercise `magex migrations:apply`, the migration apply check that the
+#  GoFortress contract-checks workflow runs when ENABLE_MIGRATION_APPLY_CHECK=true:
+#  the repository's migration command runs on a fresh database and as an upgrade from
+#  the latest release tag, and the two resulting schemas are compared, against a
+#  digest-pinned postgres service container prepared by `magex postgres:setup`.
+#
+#  Each job builds a throwaway git repository at run time with build-repo.sh: a
+#  commit tagged v0.1.0 that holds cmd/migrate (the fixture's migration runner) and
+#  the first migration, then a HEAD commit that changes the migrations.
+#
+#  Jobs:
+#    - fresh-and-upgrade (MIG-004): HEAD adds a valid migration; all three phases pass.
+#                                   Only the upgrade run makes HEAD's runner find the
+#                                   first migration already applied by v0.1.0's runner.
+#    - broken            (MIG-005): HEAD adds a migration with a syntax error; the
+#                                   fresh phase fails.
+#    - edited-release    (MIG-006): HEAD edits the migration released in v0.1.0 (adds a
+#                                   column); fresh and upgrade pass, but the upgraded
+#                                   database never gets the column, so the schema
+#                                   comparison fails.
+#
+#  Maintainer: @mrz1836
+# ------------------------------------------------------------------------------------
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # MAGE-X ref installed by every job: migrations:apply ships in mage-x v1.32.0. This is
+  # the only line to change to test the fixture against another mage-x release or commit.
+  MAGEX_REF: v1.32.0
+
+jobs:
+  fresh-and-upgrade:
+    name: Migration apply (fresh and upgrade)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        # Same image, options, and env as the migrations-apply job in
+        # fortress-contract-checks.yml with the default settings
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_DB: test
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_INITDB_ARGS: ""
+        # The label only exists so the container can be found under act (see below).
+        # Each job has its own label and host port: act does not remove a failed job's
+        # service container, and the broken job fails by design, so its container may
+        # still be running (and bound to its port) when this job runs.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U test -d test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 10
+          --tmpfs /var/lib/postgresql
+          --label io.github.mrz1836.go-fortress.fixture=migrations-apply-fresh-and-upgrade
+        ports:
+          # Non-default host port: avoids a PostgreSQL already listening on 5432 where
+          # Guardian runs, and the pg-service fixture's 55432 when scenarios run in parallel.
+          - 55433:5432
+    # The generated repository has no .github/env files, so magex reads its settings here
+    env:
+      MAGE_X_POSTGRES_IMAGE: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+      MAGE_X_POSTGRES_DB: test
+      MAGE_X_POSTGRES_USER: test
+      MAGE_X_POSTGRES_PASSWORD: test
+      MAGE_X_POSTGRES_PORT: "55433"
+      MAGE_X_POSTGRES_URL_ENV: DATABASE_URL
+      MAGE_X_POSTGRES_HEALTH_RETRIES: "10"
+      MAGE_X_POSTGRES_HEALTH_INTERVAL: "2"
+      MAGE_X_POSTGRES_HEALTH_TIMEOUT: "5"
+      MAGE_X_MIGRATION_PATHS: db/migrations/*.sql
+      MAGE_X_MIGRATE_COMMAND: go run ./cmd/migrate
+      MAGE_X_MIGRATE_TIMEOUT: 5m
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # GitHub sets job.services.postgres.id. act (checked through v0.2.99) never fills
+      # the job.services context, so the expression is empty there; fall back to the
+      # label set in the service options to find the container.
+      - name: Resolve PostgreSQL service container
+        env:
+          SERVICE_CONTAINER_ID: ${{ job.services.postgres.id }}
+        run: |
+          container_id="$SERVICE_CONTAINER_ID"
+          if [ -z "$container_id" ]; then
+            echo "job.services.postgres.id is empty; looking the container up by label"
+            container_id=$(docker ps --quiet --no-trunc \
+              --filter "label=io.github.mrz1836.go-fortress.fixture=migrations-apply-fresh-and-upgrade" \
+              --filter "status=running")
+          fi
+          count=$(printf '%s\n' "$container_id" | grep -c . || true)
+          if [ "$count" -ne 1 ]; then
+            echo "::error::Expected exactly one running PostgreSQL service container, found $count"
+            exit 1
+          fi
+          echo "PostgreSQL service container: ${container_id:0:12}"
+          echo "MAGE_X_POSTGRES_CONTAINER=$container_id" >> "$GITHUB_ENV"
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      - name: Build repository (v0.1.0, then a valid migration)
+        run: bash build-repo.sh upgrade
+
+      - name: Setup PostgreSQL
+        run: |
+          cd "$REPO_DIR"
+          magex postgres:setup
+
+      - name: Apply migrations (fresh, upgrade, schema comparison)
+        run: |
+          cd "$REPO_DIR"
+          magex migrations:apply
+
+  broken:
+    name: Migration apply (broken migration)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_DB: test
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_INITDB_ARGS: ""
+        # Its own label and host port (see fresh-and-upgrade): this job fails by design,
+        # and act leaves a failed job's service container running.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U test -d test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 10
+          --tmpfs /var/lib/postgresql
+          --label io.github.mrz1836.go-fortress.fixture=migrations-apply-broken
+        ports:
+          - 55434:5432
+    env:
+      MAGE_X_POSTGRES_IMAGE: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+      MAGE_X_POSTGRES_DB: test
+      MAGE_X_POSTGRES_USER: test
+      MAGE_X_POSTGRES_PASSWORD: test
+      MAGE_X_POSTGRES_PORT: "55434"
+      MAGE_X_POSTGRES_URL_ENV: DATABASE_URL
+      MAGE_X_POSTGRES_HEALTH_RETRIES: "10"
+      MAGE_X_POSTGRES_HEALTH_INTERVAL: "2"
+      MAGE_X_POSTGRES_HEALTH_TIMEOUT: "5"
+      MAGE_X_MIGRATION_PATHS: db/migrations/*.sql
+      MAGE_X_MIGRATE_COMMAND: go run ./cmd/migrate
+      MAGE_X_MIGRATE_TIMEOUT: 5m
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # See fresh-and-upgrade: act leaves job.services.<id>.id empty.
+      - name: Resolve PostgreSQL service container
+        env:
+          SERVICE_CONTAINER_ID: ${{ job.services.postgres.id }}
+        run: |
+          container_id="$SERVICE_CONTAINER_ID"
+          if [ -z "$container_id" ]; then
+            echo "job.services.postgres.id is empty; looking the container up by label"
+            container_id=$(docker ps --quiet --no-trunc \
+              --filter "label=io.github.mrz1836.go-fortress.fixture=migrations-apply-broken" \
+              --filter "status=running")
+          fi
+          count=$(printf '%s\n' "$container_id" | grep -c . || true)
+          if [ "$count" -ne 1 ]; then
+            echo "::error::Expected exactly one running PostgreSQL service container, found $count"
+            exit 1
+          fi
+          echo "PostgreSQL service container: ${container_id:0:12}"
+          echo "MAGE_X_POSTGRES_CONTAINER=$container_id" >> "$GITHUB_ENV"
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      - name: Build repository (v0.1.0, then a broken migration)
+        run: bash build-repo.sh broken
+
+      - name: Setup PostgreSQL
+        run: |
+          cd "$REPO_DIR"
+          magex postgres:setup
+
+      - name: Apply migrations (fresh, upgrade, schema comparison)
+        run: |
+          cd "$REPO_DIR"
+          magex migrations:apply
+
+  edited-release:
+    name: Migration apply (edited released migration)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_DB: test
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_INITDB_ARGS: ""
+        # Its own label and host port (see fresh-and-upgrade): this job fails by design,
+        # and act leaves a failed job's service container running.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U test -d test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 10
+          --tmpfs /var/lib/postgresql
+          --label io.github.mrz1836.go-fortress.fixture=migrations-apply-edited-release
+        ports:
+          - 55435:5432
+    env:
+      MAGE_X_POSTGRES_IMAGE: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+      MAGE_X_POSTGRES_DB: test
+      MAGE_X_POSTGRES_USER: test
+      MAGE_X_POSTGRES_PASSWORD: test
+      MAGE_X_POSTGRES_PORT: "55435"
+      MAGE_X_POSTGRES_URL_ENV: DATABASE_URL
+      MAGE_X_POSTGRES_HEALTH_RETRIES: "10"
+      MAGE_X_POSTGRES_HEALTH_INTERVAL: "2"
+      MAGE_X_POSTGRES_HEALTH_TIMEOUT: "5"
+      MAGE_X_MIGRATION_PATHS: db/migrations/*.sql
+      MAGE_X_MIGRATE_COMMAND: go run ./cmd/migrate
+      MAGE_X_MIGRATE_TIMEOUT: 5m
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # See fresh-and-upgrade: act leaves job.services.<id>.id empty.
+      - name: Resolve PostgreSQL service container
+        env:
+          SERVICE_CONTAINER_ID: ${{ job.services.postgres.id }}
+        run: |
+          container_id="$SERVICE_CONTAINER_ID"
+          if [ -z "$container_id" ]; then
+            echo "job.services.postgres.id is empty; looking the container up by label"
+            container_id=$(docker ps --quiet --no-trunc \
+              --filter "label=io.github.mrz1836.go-fortress.fixture=migrations-apply-edited-release" \
+              --filter "status=running")
+          fi
+          count=$(printf '%s\n' "$container_id" | grep -c . || true)
+          if [ "$count" -ne 1 ]; then
+            echo "::error::Expected exactly one running PostgreSQL service container, found $count"
+            exit 1
+          fi
+          echo "PostgreSQL service container: ${container_id:0:12}"
+          echo "MAGE_X_POSTGRES_CONTAINER=$container_id" >> "$GITHUB_ENV"
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      # The edited copy of 0001 replaces the released file at HEAD
+      - name: Build repository (v0.1.0, then an edit to its migration)
+        run: bash build-repo.sh edited
+
+      - name: Setup PostgreSQL
+        run: |
+          cd "$REPO_DIR"
+          magex postgres:setup
+
+      - name: Apply migrations (fresh, upgrade, schema comparison)
+        run: |
+          cd "$REPO_DIR"
+          magex migrations:apply

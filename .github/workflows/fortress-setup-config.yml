@@ -196,6 +196,15 @@ on:
       postgres-health-timeout:
         description: "PostgreSQL health check timeout in seconds"
         value: ${{ jobs.setup-config.outputs.postgres-health-timeout }}
+      contract-checks-enabled:
+        description: "Whether any contract check is enabled (runs the contract-checks job)"
+        value: ${{ jobs.setup-config.outputs.contract-checks-enabled }}
+      migration-lint-enabled:
+        description: "Whether the migration lint check (squawk) is enabled"
+        value: ${{ jobs.setup-config.outputs.migration-lint-enabled }}
+      migration-apply-enabled:
+        description: "Whether the migration apply check is enabled"
+        value: ${{ jobs.setup-config.outputs.migration-apply-enabled }}
       is-fork-pr:
         description: "Whether this is a fork PR (true/false)"
         value: ${{ jobs.setup-config.outputs.is-fork-pr }}
@@ -296,6 +305,9 @@ jobs:
       postgres-health-retries: ${{ steps.postgres-config.outputs.postgres-health-retries }}
       postgres-health-interval: ${{ steps.postgres-config.outputs.postgres-health-interval }}
       postgres-health-timeout: ${{ steps.postgres-config.outputs.postgres-health-timeout }}
+      contract-checks-enabled: ${{ steps.contract-checks-config.outputs.contract-checks-enabled }}
+      migration-lint-enabled: ${{ steps.contract-checks-config.outputs.migration-lint-enabled }}
+      migration-apply-enabled: ${{ steps.contract-checks-config.outputs.migration-apply-enabled }}
       is-fork-pr: ${{ steps.fork-detection.outputs.is-fork-pr }}
       fork-security-mode: ${{ steps.fork-detection.outputs.fork-security-mode }}
       completion-report-enabled: ${{ steps.config.outputs.completion-report-enabled }}
@@ -846,12 +858,89 @@ jobs:
         with:
           env-json: ${{ steps.load-env.outputs.env-json }}
       # --------------------------------------------------------------------
+      # Configure the opt-in contract checks (fortress-contract-checks.yml)
+      #
+      # contract-checks-enabled is true when any check is on; fortress.yml runs the
+      # contract-checks job only then. A new check adds its switch here.
+      # --------------------------------------------------------------------
+      - name: 🧾 Configure Contract Checks
+        id: contract-checks-config
+        run: |
+          set -euo pipefail
+          echo "🧾 Configuring contract checks..."
+
+          fail() {
+            echo "::error title=Invalid contract-checks configuration::$*"
+            exit 1
+          }
+
+          # Read from the environment set up by "Parse environment variables" above, never
+          # expression-interpolated. An unset switch (env file not synced yet) means off.
+          MIGRATION_LINT="${ENABLE_MIGRATION_LINT:-false}"
+          MIGRATION_APPLY="${ENABLE_MIGRATION_APPLY_CHECK:-false}"
+
+          for pair in \
+            "ENABLE_MIGRATION_LINT=$MIGRATION_LINT" \
+            "ENABLE_MIGRATION_APPLY_CHECK=$MIGRATION_APPLY"; do
+            if [[ "${pair#*=}" != "true" && "${pair#*=}" != "false" ]]; then
+              fail "${pair%%=*} must be true or false (got: ${pair#*=})"
+            fi
+          done
+
+          CONTRACT_CHECKS=false
+          if [[ "$MIGRATION_LINT" == "true" || "$MIGRATION_APPLY" == "true" ]]; then
+            CONTRACT_CHECKS=true
+          fi
+
+          # The checks are MAGE-X built-ins first shipped in v1.32.0. Catch an older pinned
+          # release here, with a clear message, instead of an unknown-command failure in the
+          # contract-checks job. Local builds (MAGE_X_USE_LOCAL=true) and non-semver
+          # versions are not checked.
+          MIN_MAGEX_VERSION="v1.32.0"
+          MAGEX_VERSION="${MAGE_X_VERSION:-}"
+          if [[ "$CONTRACT_CHECKS" == "true" && "${MAGE_X_USE_LOCAL:-false}" != "true" && "$MAGEX_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            OLDEST=$(printf '%s\n%s\n' "${MIN_MAGEX_VERSION#v}" "${MAGEX_VERSION#v}" | sort -V | head -n 1)
+            if [[ "$OLDEST" != "${MIN_MAGEX_VERSION#v}" ]]; then
+              fail "The contract checks need MAGE-X $MIN_MAGEX_VERSION or newer (magex migrations:*); MAGE_X_VERSION is $MAGEX_VERSION"
+            fi
+          fi
+
+          # The apply check runs the repository's migration command against a PostgreSQL
+          # service container, and service containers only run on Linux runners.
+          if [[ "$MIGRATION_APPLY" == "true" ]]; then
+            MIGRATE_COMMAND="${MAGE_X_MIGRATE_COMMAND:-}"
+            if [[ -z "${MIGRATE_COMMAND//[[:space:]]/}" ]]; then
+              fail "ENABLE_MIGRATION_APPLY_CHECK=true needs MAGE_X_MIGRATE_COMMAND, the command that applies the migrations (e.g. \"go run ./cmd/migrate\")"
+            fi
+            RUNNER="${PRIMARY_RUNNER:-}"
+            RUNNER_LOWER=$(printf '%s' "$RUNNER" | tr '[:upper:]' '[:lower:]')
+            if [[ "$RUNNER_LOWER" == macos* || "$RUNNER_LOWER" == windows* ]]; then
+              fail "ENABLE_MIGRATION_APPLY_CHECK=true needs a Linux PRIMARY_RUNNER for its PostgreSQL service container (got: $RUNNER)"
+            fi
+          fi
+
+          {
+            echo "contract-checks-enabled=$CONTRACT_CHECKS"
+            echo "migration-lint-enabled=$MIGRATION_LINT"
+            echo "migration-apply-enabled=$MIGRATION_APPLY"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "📋 Contract checks:"
+          echo "   • Migration lint (ENABLE_MIGRATION_LINT): $MIGRATION_LINT"
+          echo "   • Migration apply check (ENABLE_MIGRATION_APPLY_CHECK): $MIGRATION_APPLY"
+          if [[ "$CONTRACT_CHECKS" == "true" ]]; then
+            echo "✅ The contract-checks job will run"
+          else
+            echo "⏭️ No contract check is enabled; the contract-checks job will be skipped"
+          fi
+      # --------------------------------------------------------------------
       # Build the configuration summary (Part 1: Compact Overview)
       # --------------------------------------------------------------------
       - name: 📋 Build Configuration Summary (Part 1)
         id: config-summary-part1
         env:
           ENV_JSON: ${{ steps.load-env.outputs.env-json }}
+          CONTRACT_CHECKS_ENABLED: ${{ steps.contract-checks-config.outputs.contract-checks-enabled }}
         run: |
           UNIQUE_GO_VERSIONS='${{ steps.versions.outputs.versions }}'
           MATRIX_JSON='${{ steps.matrix.outputs.matrix }}'
@@ -913,7 +1002,7 @@ jobs:
             echo "#### 🔐 Fork PR Security" >> $GITHUB_STEP_SUMMARY
             echo "**Security Mode:** \`${{ steps.fork-detection.outputs.fork-security-mode }}\`" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
-            echo "**Runs:** Setup, MAGE-X, Cache, Code Quality, Pre-Commit, Benchmarks" >> $GITHUB_STEP_SUMMARY
+            echo "**Runs:** Setup, MAGE-X, Cache, Code Quality, Pre-Commit, Benchmarks$([[ "$CONTRACT_CHECKS_ENABLED" == "true" ]] && echo ", Contract Checks")" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
             echo "**Skipped:** Security Scans, Test Suite with Coverage, Release" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
@@ -973,6 +1062,8 @@ jobs:
           ENV_JSON: ${{ steps.load-env.outputs.env-json }}
           POSTGRES_ENABLED: ${{ steps.postgres-config.outputs.postgres-enabled }}
           POSTGRES_IMAGE: ${{ steps.postgres-config.outputs.postgres-image }}
+          MIGRATION_LINT_ENABLED: ${{ steps.contract-checks-config.outputs.migration-lint-enabled }}
+          MIGRATION_APPLY_ENABLED: ${{ steps.contract-checks-config.outputs.migration-apply-enabled }}
         run: |
           MATRIX_JSON='${{ steps.matrix.outputs.matrix }}'
           MATRIX_COUNT=$(echo "$MATRIX_JSON" | jq '.include | length')
@@ -1015,6 +1106,17 @@ jobs:
             echo "| **PostgreSQL Service** | ✅ | \`${POSTGRES_IMAGE%%@*}\` |" >> $GITHUB_STEP_SUMMARY
           else
             echo "| **PostgreSQL Service** | ❌ | Not available |" >> $GITHUB_STEP_SUMMARY
+          fi
+          # Contract checks (fortress-contract-checks.yml)
+          if [[ "$MIGRATION_LINT_ENABLED" == "true" ]]; then
+            echo "| **Migration Lint** | ✅ | squawk, contract checks job |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **Migration Lint** | ❌ | Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          if [[ "$MIGRATION_APPLY_ENABLED" == "true" ]]; then
+            echo "| **Migration Apply Check** | ✅ | Fresh, upgrade from latest tag, schema comparison; contract checks job |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **Migration Apply Check** | ❌ | Skipped |" >> $GITHUB_STEP_SUMMARY
           fi
           # Go docs are published by the release job, so ENABLE_RELEASE=false skips them too
           if [[ "${{ env.ENABLE_GODOCS_PUBLISHING }}" != "true" ]]; then
