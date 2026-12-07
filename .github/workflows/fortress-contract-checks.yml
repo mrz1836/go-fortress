@@ -317,7 +317,10 @@ jobs:
       contents: read
     steps:
       # --------------------------------------------------------------------
-      # Checkout with full history (the comparison base must be present)
+      # Checkout with full history: the comparison base (and, for
+      # MAGE_X_OPENAPI_BASE=last-tag, the release tags) must be present.
+      # In a pull_request or merge_group run, magex openapi:breaking fails
+      # when it cannot find the base, so a shallow checkout would fail here.
       # --------------------------------------------------------------------
       - name: 📥 Checkout code (full history)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
