@@ -199,7 +199,7 @@ const (
 [CI/Generated code check (stale)]   | -const Version = "1.2.0"
 [CI/Generated code check (stale)]   | +const Version = "1.3.0"
 [CI/Generated code check (stale)]   | ❌ Error: generated files need to be regenerated: ` + magexGenerate + ` changed 1 file; run ` + magexGenerate + ` and commit the result`
-	generateFreshOutput = `[CI/Generated code check (fresh)]   | 00:11:37 [INFO] Found generate directives in 1 files
+	generateFreshOutput = `[CI/Generated code check (fresh)]   | 00:11:37 [INFO] Found generate directives in 1 file
 [CI/Generated code check (fresh)]   | gen: wrote version_gen.go for version 1.2.0
 [CI/Generated code check (fresh)]   | ✅ Generated code is up to date: ` + magexGenerate + ` changed no files`
 	// generateOtherFileOutput reports drift on a file other than the stale one, so it
@@ -208,6 +208,14 @@ const (
 [CI/Generated code check (stale)]   | 00:10:41 [ERROR] Generated code is out of date: ` + magexGenerate + ` changed 1 file
 [CI/Generated code check (stale)]   ❗  ::error file=go.sum,title=generated code drift::added (untracked) by ` + magexGenerate + `
 [CI/Generated code check (stale)]   | ❌ Error: generated files need to be regenerated: ` + magexGenerate + ` changed 1 file; run ` + magexGenerate + ` and commit the result`
+	// generateTwoFilesOutput reports drift on the stale file and one more, so it must not
+	// pass GEN-001, which expects exactly one changed file.
+	generateTwoFilesOutput = `[CI/Generated code check (stale)]   | gen: wrote version_gen.go for version 1.3.0
+[CI/Generated code check (stale)]   | 00:10:41 [ERROR] Generated code is out of date: ` + magexGenerate + ` changed 2 files
+[CI/Generated code check (stale)]   ❗  ::error file=version_gen.go,title=generated code drift::modified by ` + magexGenerate + `
+[CI/Generated code check (stale)]   ❗  ::error file=go.sum,title=generated code drift::added (untracked) by ` + magexGenerate + `
+[CI/Generated code check (stale)]   | +const Version = "1.3.0"
+[CI/Generated code check (stale)]   | ❌ Error: generated files need to be regenerated: ` + magexGenerate + ` changed 2 files; run ` + magexGenerate + ` and commit the result`
 	// generateDirtyTreeOutput is a failure before generation, which must not pass GEN-001.
 	generateDirtyTreeOutput = `[CI/Generated code check (stale)]   | 00:10:41 [ERROR] generate:check needs a clean working tree; commit, stash, or discard these changes first:
 [CI/Generated code check (stale)]   |   ?? notes.txt
@@ -339,6 +347,7 @@ func TestContractScenarios_Validate(t *testing.T) {
 		{name: "OAS-007 fails when vacuum never ran", id: "OAS-007", exitCode: 1, output: oasLintToolErrorOutput, want: reporter.ResultFail},
 		{name: "GEN-001 passes when the stale file fails the check", id: "GEN-001", exitCode: 1, output: generateStaleOutput, want: reporter.ResultPass},
 		{name: "GEN-001 fails when drift is reported on another file", id: "GEN-001", exitCode: 1, output: generateOtherFileOutput, want: reporter.ResultFail},
+		{name: "GEN-001 fails when more than one file changed", id: "GEN-001", exitCode: 1, output: generateTwoFilesOutput, want: reporter.ResultFail},
 		{name: "GEN-001 fails when the check refused a dirty tree", id: "GEN-001", exitCode: 1, output: generateDirtyTreeOutput, want: reporter.ResultFail},
 		{name: "GEN-001 fails when the check passed", id: "GEN-001", exitCode: 0, output: generateFreshOutput, want: reporter.ResultFail},
 		{name: "GEN-002 passes when the regenerated code matches", id: "GEN-002", exitCode: 0, output: generateFreshOutput, want: reporter.ResultPass},

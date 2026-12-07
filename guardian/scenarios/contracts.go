@@ -87,9 +87,11 @@ const (
 	// magex generate:check output for the generate-drift fixture.
 	generateUpToDate  = "Generated code is up to date: `magex generate` changed no files"
 	generateOutOfDate = `Generated code is out of date`
-	generateDriftNote = `generated code drift`
-	generateFixHint   = "run `magex generate` and commit"
-	generateDirtyTree = `working tree is not clean`
+	// generateChangedOne is the drift count: the stale fixture changes exactly one file.
+	generateChangedOne = generateOutOfDate + ": `magex generate` changed 1 file\\b"
+	generateDriftNote  = `generated code drift`
+	generateFixHint    = "run `magex generate` and commit"
+	generateDirtyTree  = `working tree is not clean`
 
 	tagContracts  = "contracts"
 	tagMigrations = "migrations"
@@ -457,7 +459,9 @@ func registerGeneratedCodeScenarios(r *Registry) {
 			LogPatterns: []string{
 				// The generator ran on the bumped version.txt...
 				`gen: wrote version_gen\.go for version 1\.3\.0`,
-				// ...and magex annotated the file it changed, showed the change, and named the fix.
+				// ...and magex counted exactly one changed file, annotated it, showed the change,
+				// and named the fix.
+				generateChangedOne,
 				`::error file=version_gen\.go,title=` + generateDriftNote + "::modified by `magex generate`",
 				`\+const Version = "1\.3\.0"`,
 				generateFixHint,

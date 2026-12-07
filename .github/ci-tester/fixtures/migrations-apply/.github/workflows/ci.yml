@@ -69,7 +69,7 @@ jobs:
           --label io.github.mrz1836.go-fortress.fixture=migrations-apply-fresh-and-upgrade
         ports:
           # Non-default host port: avoids a PostgreSQL already listening on 5432 where
-          # Guardian runs, and the pg-service fixture's 55432 when scenarios run in parallel.
+          # Guardian runs, and the pg-service fixture's 55436 when scenarios run in parallel.
           - 55433:5432
     # The generated repository has no .github/env files, so magex reads its settings here
     env:
