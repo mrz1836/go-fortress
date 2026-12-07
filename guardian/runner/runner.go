@@ -43,6 +43,13 @@ type RunOptions struct {
 
 	// KeepContainer preserves the container after execution.
 	KeepContainer bool
+
+	// ActionCachePath is the directory act clones remote actions into
+	// (--action-cache-path). act's own default, ~/.cache/act, is used when empty.
+	// act updates each clone in place (fetch, forced checkout, hard reset) on
+	// every run without a lock across processes, so act runs that execute at the
+	// same time must not share this directory.
+	ActionCachePath string
 }
 
 // RunResult contains the outcome of a workflow execution.

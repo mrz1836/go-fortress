@@ -20,6 +20,12 @@ type Config struct {
 	// FixturesDir is the path to fixtures directory.
 	FixturesDir string
 
+	// ActionCacheDir is the base directory for act's clones of remote actions.
+	// Each scenario worker uses its own subdirectory (worker-1, worker-2, ...), so
+	// act runs that execute at the same time never update the same clone. Empty
+	// means fortress-guardian/act-actions in the user cache directory.
+	ActionCacheDir string
+
 	// OutputDir is where reports are written.
 	OutputDir string
 
@@ -53,15 +59,11 @@ type Config struct {
 	// PolicyStrict enables strict policy enforcement.
 	PolicyStrict bool
 
-	// FlakeRetries is the max retries when a scenario exhibits the act/Docker
-	// startup-flake signature (all expected log patterns missing AND the run
-	// completed faster than FlakeFastFailThreshold). Set to 0 to disable.
+	// FlakeRetries is the max retries of a scenario whose attempt failed while
+	// act was preparing the job: no job step started and act's output matches a
+	// known act or Docker start-up failure (runner.ClassifyStartupFailure). A
+	// failure after any step started is never retried. Set to 0 to disable.
 	FlakeRetries int
-
-	// FlakeFastFailThreshold is the duration below which a failed scenario
-	// with missing log patterns is considered a flake. Real act runs spin up
-	// a container and take seconds; flake fast-fails are typically sub-second.
-	FlakeFastFailThreshold time.Duration
 
 	// FlakeRetryBackoff is the wait between retry attempts. A brief pause
 	// lets the Docker daemon settle between back-to-back launches.
@@ -87,9 +89,8 @@ func DefaultConfig() *Config {
 		KeepContainers:    false,
 		PolicyStrict:      true,
 
-		FlakeRetries:           1,
-		FlakeFastFailThreshold: 2 * time.Second,
-		FlakeRetryBackoff:      2 * time.Second,
+		FlakeRetries:      1,
+		FlakeRetryBackoff: 2 * time.Second,
 	}
 }
 
@@ -103,6 +104,7 @@ func LoadFromEnv() *Config {
 	loadStringEnv("GUARDIAN_ACTIONLINT_PATH", &cfg.ActionlintPath)
 	loadStringEnv("GUARDIAN_WORKFLOWS_DIR", &cfg.WorkflowsDir)
 	loadStringEnv("GUARDIAN_FIXTURES_DIR", &cfg.FixturesDir)
+	loadStringEnv("GUARDIAN_ACTION_CACHE_DIR", &cfg.ActionCacheDir)
 	loadStringEnv("GUARDIAN_OUTPUT_DIR", &cfg.OutputDir)
 	loadStringEnv("GUARDIAN_EXCEPTIONS_FILE", &cfg.ExceptionsFile)
 	loadStringEnv("GUARDIAN_SARIF_OUTPUT", &cfg.SARIFOutput)
@@ -121,7 +123,6 @@ func LoadFromEnv() *Config {
 	// Load duration configurations
 	loadDurationEnv("GUARDIAN_SCENARIO_TIMEOUT", &cfg.ScenarioTimeout)
 	loadDurationEnv("GUARDIAN_STATIC_TIMEOUT", &cfg.StaticTimeout)
-	loadDurationEnv("GUARDIAN_FLAKE_FAST_FAIL_THRESHOLD", &cfg.FlakeFastFailThreshold)
 	loadDurationEnv("GUARDIAN_FLAKE_RETRY_BACKOFF", &cfg.FlakeRetryBackoff)
 
 	// Load boolean configurations

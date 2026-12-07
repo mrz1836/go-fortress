@@ -28,8 +28,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mrz1836/go-fortress/guardian/policy"
@@ -307,7 +307,7 @@ func (g *Guardian) RunScenario(ctx context.Context, id string, opts ScenarioOpti
 		return nil, fmt.Errorf("runner not available: %w", err)
 	}
 
-	return g.executeScenario(ctx, scenario, opts)
+	return g.executeScenario(ctx, scenario, opts, 0)
 }
 
 // ListScenarios returns all available scenarios.
@@ -408,7 +408,7 @@ func (g *Guardian) executeScenariosSequential(ctx context.Context, scenarioList 
 		default:
 		}
 
-		result, err := g.executeScenario(ctx, s, ScenarioOptions{})
+		result, err := g.executeScenario(ctx, s, ScenarioOptions{}, 0)
 		if err != nil {
 			// Record error but continue with other scenarios
 			results = append(results, reporter.ScenarioResult{
@@ -428,20 +428,15 @@ func (g *Guardian) executeScenariosSequential(ctx context.Context, scenarioList 
 
 // executeScenariosParallel runs scenarios concurrently using a worker pool.
 // Results are collected and returned in the same order as the input scenarios.
-// Scenarios sharing the same FixturePath are serialized to prevent file conflicts.
+// Scenarios that share a fixture or an act job container name are serialized
+// (see scenarioLocks), and each worker gives act its own action cache directory.
 func (g *Guardian) executeScenariosParallel(ctx context.Context, scenarioList []*scenarios.Scenario) ([]reporter.ScenarioResult, error) {
 	type indexedResult struct {
 		index  int
 		result reporter.ScenarioResult
 	}
 
-	// Build per-fixture mutex map to serialize scenarios sharing fixtures
-	fixtureLocks := make(map[string]*sync.Mutex)
-	for _, s := range scenarioList {
-		if _, exists := fixtureLocks[s.FixturePath]; !exists {
-			fixtureLocks[s.FixturePath] = &sync.Mutex{}
-		}
-	}
+	locks := newScenarioLocks(scenarioList)
 
 	// Create work channel and results channel
 	work := make(chan struct {
@@ -461,7 +456,7 @@ func (g *Guardian) executeScenariosParallel(ctx context.Context, scenarioList []
 	defer cancel()
 
 	// Start worker pool
-	for i := 0; i < workerCount; i++ {
+	for worker := 0; worker < workerCount; worker++ {
 		go func() {
 			for item := range work {
 				select {
@@ -479,11 +474,10 @@ func (g *Guardian) executeScenariosParallel(ctx context.Context, scenarioList []
 				default:
 				}
 
-				// Acquire fixture lock to serialize scenarios sharing the same fixture
-				fixtureLock := fixtureLocks[item.scenario.FixturePath]
-				fixtureLock.Lock()
-				result, err := g.executeScenario(workerCtx, item.scenario, ScenarioOptions{})
-				fixtureLock.Unlock()
+				// Wait until no running scenario shares this one's fixture or act container names
+				unlock := locks.lock(item.scenario)
+				result, err := g.executeScenario(workerCtx, item.scenario, ScenarioOptions{}, worker)
+				unlock()
 				if err != nil {
 					results <- indexedResult{
 						index: item.index,
@@ -524,10 +518,13 @@ func (g *Guardian) executeScenariosParallel(ctx context.Context, scenarioList []
 	return orderedResults, nil
 }
 
-// executeScenario runs a scenario, transparently retrying when the result
-// matches the well-known act/Docker startup-flake signature (see isFlakeFastFail).
-// The total time across attempts is bounded by the scenario timeout.
-func (g *Guardian) executeScenario(ctx context.Context, s *scenarios.Scenario, opts ScenarioOptions) (*reporter.ScenarioResult, error) {
+// executeScenario runs a scenario for a worker (0-based) and retries it, up to
+// FlakeRetries times, only when an attempt failed while act was still preparing
+// the job: no job step started and act's output matches a known act or Docker
+// start-up failure (see startupFailureReason). Each retry is logged with its
+// reason and the failed attempt's output, and recorded in the result. The total
+// time across attempts is bounded by the scenario timeout.
+func (g *Guardian) executeScenario(ctx context.Context, s *scenarios.Scenario, opts ScenarioOptions, worker int) (*reporter.ScenarioResult, error) {
 	timeout := s.Timeout
 	if opts.Timeout > 0 {
 		timeout = opts.Timeout
@@ -540,14 +537,30 @@ func (g *Guardian) executeScenario(ctx context.Context, s *scenarios.Scenario, o
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	result := g.executeScenarioOnce(ctx, s, opts, timeout)
+	runOpts := runner.RunOptions{
+		WorkingDir:      s.FixturePath,
+		WorkflowFile:    s.Workflow,
+		Job:             s.Job,
+		EventFile:       s.EventFile,
+		Timeout:         timeout,
+		Verbose:         opts.Verbose,
+		KeepContainer:   opts.KeepContainer,
+		ActionCachePath: g.actionCachePath(worker),
+	}
+
+	result := g.executeScenarioOnce(ctx, s, runOpts)
 
 	var retries []reporter.RetryRecord
 
-	for attempt := 1; attempt <= g.config.FlakeRetries && g.isFlakeFastFail(result, s); attempt++ {
+	for attempt := 1; attempt <= g.config.FlakeRetries; attempt++ {
+		reason, ok := startupFailureReason(result)
+		if !ok {
+			break
+		}
+
 		retry := reporter.RetryRecord{
 			Attempt:    attempt,
-			Reason:     "fast failure without any expected output",
+			Reason:     reason,
 			Duration:   result.Duration,
 			OutputTail: result.OutputTail,
 		}
@@ -565,17 +578,31 @@ func (g *Guardian) executeScenario(ctx context.Context, s *scenarios.Scenario, o
 			}
 		}
 
-		result = g.executeScenarioOnce(ctx, s, opts, timeout)
+		result = g.executeScenarioOnce(ctx, s, runOpts)
 
 		if result.Status == reporter.ResultPass {
 			_, _ = fmt.Fprintf(g.logWriter(), "  [RETRY-PASS] %s passed on attempt %d\n", s.ID, attempt+1)
-			break
+		} else {
+			_, _ = fmt.Fprintf(g.logWriter(), "  [RETRY-FAIL] %s failed again on attempt %d\n", s.ID, attempt+1)
 		}
 	}
 
 	result.Retries = retries
 
 	return result, nil
+}
+
+// startupFailureReason reports why an attempt may be retried: it failed with a
+// non-zero act exit code, no job step started, and act's output matches a known
+// act or Docker start-up failure (runner.ClassifyStartupFailure). A failure
+// after any step started, including every assertion a scenario makes, is
+// never retried.
+func startupFailureReason(result *reporter.ScenarioResult) (string, bool) {
+	if result.Status != reporter.ResultFail || result.ExitCode == 0 {
+		return "", false
+	}
+
+	return runner.ClassifyStartupFailure(result.Output)
 }
 
 // logRetry writes a retry notice, with the failed attempt's act output tail,
@@ -611,17 +638,7 @@ func (g *Guardian) logWriter() io.Writer {
 // executeScenarioOnce runs a single attempt and validates the result.
 // Runner errors are captured into the result (Status=ResultError) so the
 // retry wrapper sees a consistent return shape.
-func (g *Guardian) executeScenarioOnce(ctx context.Context, s *scenarios.Scenario, opts ScenarioOptions, timeout time.Duration) *reporter.ScenarioResult {
-	runOpts := runner.RunOptions{
-		WorkingDir:    s.FixturePath,
-		WorkflowFile:  s.Workflow,
-		Job:           s.Job,
-		EventFile:     s.EventFile,
-		Timeout:       timeout,
-		Verbose:       opts.Verbose,
-		KeepContainer: opts.KeepContainer,
-	}
-
+func (g *Guardian) executeScenarioOnce(ctx context.Context, s *scenarios.Scenario, runOpts runner.RunOptions) *reporter.ScenarioResult {
 	start := time.Now()
 	runResult, err := g.runner.Run(ctx, runOpts)
 	duration := time.Since(start)
@@ -654,6 +671,31 @@ func (g *Guardian) executeScenarioOnce(ctx context.Context, s *scenarios.Scenari
 	return result
 }
 
+// actionCachePath returns the act action cache directory for a scenario worker
+// (0-based): <ActionCacheDir>/worker-<n>, n being 1-based. act updates its action
+// clones in place on every run with no lock across processes, so each worker
+// keeps its own copies and two act runs never touch the same clone at once.
+func (g *Guardian) actionCachePath(worker int) string {
+	base := g.config.ActionCacheDir
+	if base == "" {
+		base = defaultActionCacheDir()
+	}
+
+	return filepath.Join(base, fmt.Sprintf("worker-%d", worker+1))
+}
+
+// defaultActionCacheDir is the base for the per-worker act action caches when
+// none is configured: fortress-guardian/act-actions in the user cache directory,
+// or in the temporary directory when there is no user cache directory.
+func defaultActionCacheDir() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		dir = os.TempDir()
+	}
+
+	return filepath.Join(dir, "fortress-guardian", "act-actions")
+}
+
 // newOutputRedactor builds the Redactor for act output from the process
 // environment, the home directory, and the working directory (the repository
 // root when Guardian runs through magex). A directory that cannot be determined
@@ -670,34 +712,6 @@ func newOutputRedactor() *runner.Redactor {
 	}
 
 	return runner.NewRedactor(os.Environ(), home, wd)
-}
-
-// isFlakeFastFail returns true when a failed scenario matches the act/Docker
-// startup-flake signature: all expected log patterns missing AND the run
-// completed in less than FlakeFastFailThreshold. Real act executions spin up
-// a container and take seconds — a sub-threshold "expected failure" with no
-// captured output strongly indicates act exited before running the fixture.
-//
-// Deliberately excluded (not flake):
-//   - Passes (no retry needed).
-//   - Errors (handled separately at the runner layer for Docker pulls).
-//   - Failures with at least one matched pattern (real output was captured).
-//   - Scenarios without log patterns (no signal to disambiguate).
-//   - Slow failures (act did run; the failure is real).
-func (g *Guardian) isFlakeFastFail(result *reporter.ScenarioResult, s *scenarios.Scenario) bool {
-	if g.config.FlakeRetries <= 0 || g.config.FlakeFastFailThreshold <= 0 {
-		return false
-	}
-	if result.Status != reporter.ResultFail {
-		return false
-	}
-	if len(s.Expected.LogPatterns) == 0 {
-		return false
-	}
-	if len(result.MatchedPatterns) != 0 {
-		return false
-	}
-	return result.Duration < g.config.FlakeFastFailThreshold
 }
 
 // calculateSummary computes aggregate statistics for a report.

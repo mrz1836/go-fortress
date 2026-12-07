@@ -52,7 +52,7 @@ func TestExecuteScenarioFailureKeepsRedactedOutputTail(t *testing.T) {
 			"Error: Job 'Test' failed\n",
 	})
 
-	result, err := g.executeScenario(t.Context(), successScenario(), ScenarioOptions{})
+	result, err := g.executeScenario(t.Context(), successScenario(), ScenarioOptions{}, 0)
 	require.NoError(t, err)
 
 	assert.Equal(t, reporter.ResultFail, result.Status)
@@ -67,7 +67,7 @@ func TestExecuteScenarioFailureKeepsRedactedOutputTail(t *testing.T) {
 func TestExecuteScenarioPassKeepsNoOutputTail(t *testing.T) {
 	g, logBuf := diagnosticsGuardian(&runner.RunResult{ExitCode: 0, Output: "Job succeeded"})
 
-	result, err := g.executeScenario(t.Context(), successScenario(), ScenarioOptions{})
+	result, err := g.executeScenario(t.Context(), successScenario(), ScenarioOptions{}, 0)
 	require.NoError(t, err)
 
 	assert.Equal(t, reporter.ResultPass, result.Status)
@@ -79,7 +79,7 @@ func TestExecuteScenarioPassKeepsNoOutputTail(t *testing.T) {
 func TestExecuteScenarioFailureWithoutOutputKeepsEmptyTail(t *testing.T) {
 	g, _ := diagnosticsGuardian(&runner.RunResult{ExitCode: 1, Output: ""})
 
-	result, err := g.executeScenario(t.Context(), successScenario(), ScenarioOptions{})
+	result, err := g.executeScenario(t.Context(), successScenario(), ScenarioOptions{}, 0)
 	require.NoError(t, err)
 
 	assert.Equal(t, reporter.ResultFail, result.Status)

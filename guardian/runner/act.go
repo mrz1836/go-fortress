@@ -300,6 +300,11 @@ func (r *ActRunner) BuildArgs(opts RunOptions) []string {
 		args = append(args, "--reuse")
 	}
 
+	// Private action cache, so concurrent act runs never update the same clone
+	if opts.ActionCachePath != "" {
+		args = append(args, "--action-cache-path", opts.ActionCachePath)
+	}
+
 	return args
 }
 
