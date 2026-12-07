@@ -184,10 +184,41 @@ const (
 	// oasLintToolErrorOutput is a failure before vacuum ran, which must not pass OAS-007.
 	oasLintToolErrorOutput = "[CI/OpenAPI lint (missing info description)]   ❗  ::error title=openapi:lint::install vacuum v0.43.0: go install github.com/daveshanley/vacuum@v0.43.0: exit status 1\n" +
 		"[CI/OpenAPI lint (missing info description)]   | ❌ Error: install vacuum v0.43.0: go install github.com/daveshanley/vacuum@v0.43.0: exit status 1"
+
+	generateDriftFixture  = ".github/ci-tester/fixtures/generate-drift"
+	generateDriftWorkflow = "../../" + generateDriftFixture + "/.github/workflows/ci.yml"
+
+	// magexGenerate is the generation command as magex quotes it in its output.
+	magexGenerate = "`magex generate`"
+
+	// Output (as act prints it) of each generate-drift job, cut to the relevant lines.
+	generateStaleOutput = `[CI/Generated code check (stale)]   | gen: wrote version_gen.go for version 1.3.0
+[CI/Generated code check (stale)]   | 00:10:41 [ERROR] Generated code is out of date: ` + magexGenerate + ` changed 1 file
+[CI/Generated code check (stale)]   ❗  ::error file=version_gen.go,title=generated code drift::modified by ` + magexGenerate + `
+[CI/Generated code check (stale)]   |  version_gen.go | 2 +-
+[CI/Generated code check (stale)]   | -const Version = "1.2.0"
+[CI/Generated code check (stale)]   | +const Version = "1.3.0"
+[CI/Generated code check (stale)]   | ❌ Error: generated files need to be regenerated: ` + magexGenerate + ` changed 1 file; run ` + magexGenerate + ` and commit the result`
+	generateFreshOutput = `[CI/Generated code check (fresh)]   | 00:11:37 [INFO] Found generate directives in 1 files
+[CI/Generated code check (fresh)]   | gen: wrote version_gen.go for version 1.2.0
+[CI/Generated code check (fresh)]   | ✅ Generated code is up to date: ` + magexGenerate + ` changed no files`
+	// generateOtherFileOutput reports drift on a file other than the stale one, so it
+	// must not pass GEN-001.
+	generateOtherFileOutput = `[CI/Generated code check (stale)]   | gen: wrote version_gen.go for version 1.3.0
+[CI/Generated code check (stale)]   | 00:10:41 [ERROR] Generated code is out of date: ` + magexGenerate + ` changed 1 file
+[CI/Generated code check (stale)]   ❗  ::error file=go.sum,title=generated code drift::added (untracked) by ` + magexGenerate + `
+[CI/Generated code check (stale)]   | ❌ Error: generated files need to be regenerated: ` + magexGenerate + ` changed 1 file; run ` + magexGenerate + ` and commit the result`
+	// generateDirtyTreeOutput is a failure before generation, which must not pass GEN-001.
+	generateDirtyTreeOutput = `[CI/Generated code check (stale)]   | 00:10:41 [ERROR] generate:check needs a clean working tree; commit, stash, or discard these changes first:
+[CI/Generated code check (stale)]   |   ?? notes.txt
+[CI/Generated code check (stale)]   | ❌ Error: working tree is not clean: commit, stash, or discard 1 file before running generate:check`
+	// generateSkippedOutput passes without the generator running (as when magex finds
+	// no directive), so it must not pass GEN-002.
+	generateSkippedOutput = `[CI/Generated code check (fresh)]   | ✅ Generated code is up to date: ` + magexGenerate + ` changed no files`
 )
 
-// TestRegisterAll_ContractScenarios verifies the MIG-* and OAS-* scenarios are
-// registered under Tooling and target jobs that exist in their fixtures.
+// TestRegisterAll_ContractScenarios verifies the MIG-*, OAS-*, and GEN-* scenarios
+// are registered under Tooling and target jobs that exist in their fixtures.
 func TestRegisterAll_ContractScenarios(t *testing.T) {
 	t.Parallel()
 
@@ -195,13 +226,15 @@ func TestRegisterAll_ContractScenarios(t *testing.T) {
 	scenarios.RegisterAll(reg)
 
 	tooling := reg.ByCategory(scenarios.CategoryTooling)
-	require.Len(t, tooling, 13)
+	require.Len(t, tooling, 15)
 
 	lintWorkflow, err := policy.ParseWorkflow(migrationsLintWorkflow)
 	require.NoError(t, err)
 	applyWorkflow, err := policy.ParseWorkflow(migrationsApplyWorkflow)
 	require.NoError(t, err)
 	openapiWorkflow, err := policy.ParseWorkflow(openapiContractWorkflow)
+	require.NoError(t, err)
+	generateWorkflow, err := policy.ParseWorkflow(generateDriftWorkflow)
 	require.NoError(t, err)
 
 	const (
@@ -231,6 +264,8 @@ func TestRegisterAll_ContractScenarios(t *testing.T) {
 		{id: "OAS-005", job: "ignore-file", fixture: openapiContractFixture, workflow: openapiWorkflow, status: scenarios.StatusSuccess, timeout: defaultTimeout},
 		{id: "OAS-006", job: "additive", fixture: openapiContractFixture, workflow: openapiWorkflow, status: scenarios.StatusSuccess, timeout: defaultTimeout},
 		{id: "OAS-007", job: "lint-bad", fixture: openapiContractFixture, workflow: openapiWorkflow, status: scenarios.StatusFailure, timeout: vacuumTimeout},
+		{id: "GEN-001", job: "stale", fixture: generateDriftFixture, workflow: generateWorkflow, status: scenarios.StatusFailure, timeout: defaultTimeout},
+		{id: "GEN-002", job: "fresh", fixture: generateDriftFixture, workflow: generateWorkflow, status: scenarios.StatusSuccess, timeout: defaultTimeout},
 	}
 
 	for i, want := range expected {
@@ -246,12 +281,13 @@ func TestRegisterAll_ContractScenarios(t *testing.T) {
 	}
 }
 
-// TestContractScenarios_Validate checks each MIG-* and OAS-* scenario accepts its
-// own job's output and rejects output that only looks like it (a lint that failed
-// for another reason, findings on the safe migration, the shipped migration linted
-// or squawk skipped in changed-only mode, a skipped upgrade or schema comparison, a
-// breaking check without its changelog, a change allowed by the wrong or an extra
-// rule, a skipped OpenAPI comparison, or a failure for another reason).
+// TestContractScenarios_Validate checks each MIG-*, OAS-*, and GEN-* scenario
+// accepts its own job's output and rejects output that only looks like it (a lint
+// that failed for another reason, findings on the safe migration, the shipped
+// migration linted or squawk skipped in changed-only mode, a skipped upgrade or
+// schema comparison, a breaking check without its changelog, a change allowed by the
+// wrong or an extra rule, a skipped OpenAPI comparison, drift on another file, a
+// generator that never ran, or a failure for another reason).
 func TestContractScenarios_Validate(t *testing.T) {
 	t.Parallel()
 
@@ -301,6 +337,13 @@ func TestContractScenarios_Validate(t *testing.T) {
 		{name: "OAS-007 passes when info-description fails the lint", id: "OAS-007", exitCode: 1, output: oasLintBadOutput, want: reporter.ResultPass},
 		{name: "OAS-007 fails when another rule failed the lint", id: "OAS-007", exitCode: 1, output: oasLintOtherRuleOutput, want: reporter.ResultFail},
 		{name: "OAS-007 fails when vacuum never ran", id: "OAS-007", exitCode: 1, output: oasLintToolErrorOutput, want: reporter.ResultFail},
+		{name: "GEN-001 passes when the stale file fails the check", id: "GEN-001", exitCode: 1, output: generateStaleOutput, want: reporter.ResultPass},
+		{name: "GEN-001 fails when drift is reported on another file", id: "GEN-001", exitCode: 1, output: generateOtherFileOutput, want: reporter.ResultFail},
+		{name: "GEN-001 fails when the check refused a dirty tree", id: "GEN-001", exitCode: 1, output: generateDirtyTreeOutput, want: reporter.ResultFail},
+		{name: "GEN-001 fails when the check passed", id: "GEN-001", exitCode: 0, output: generateFreshOutput, want: reporter.ResultFail},
+		{name: "GEN-002 passes when the regenerated code matches", id: "GEN-002", exitCode: 0, output: generateFreshOutput, want: reporter.ResultPass},
+		{name: "GEN-002 fails when the generator did not run", id: "GEN-002", exitCode: 0, output: generateSkippedOutput, want: reporter.ResultFail},
+		{name: "GEN-002 fails when the check found drift", id: "GEN-002", exitCode: 1, output: generateStaleOutput, want: reporter.ResultFail},
 	}
 
 	for _, tt := range tests {

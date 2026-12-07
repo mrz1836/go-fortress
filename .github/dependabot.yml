@@ -95,6 +95,7 @@ updates:
       - "/.github/ci-tester/fixtures/cov-fail"
       - "/.github/ci-tester/fixtures/env-test"
       - "/.github/ci-tester/fixtures/fork-test"
+      - "/.github/ci-tester/fixtures/generate-drift"
       - "/.github/ci-tester/fixtures/lint-fail"
       - "/.github/ci-tester/fixtures/matrix-test"
       - "/.github/ci-tester/fixtures/migrations-apply"

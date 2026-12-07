@@ -244,8 +244,8 @@ Test your CI pipelines before pushing. Guardian provides a Go-native framework f
       <td>Run GitHub Actions locally via <code>nektos/act</code></td>
     </tr>
     <tr>
-      <td><strong>📋 50 Scenarios</strong></td>
-      <td>Pre-built test cases for quality, security, fork safety, supply chain, service containers, and migration and OpenAPI checks</td>
+      <td><strong>📋 52 Scenarios</strong></td>
+      <td>Pre-built test cases for quality, security, fork safety, supply chain, service containers, and migration, OpenAPI, and generated-code checks</td>
     </tr>
     <tr>
       <td><strong>🔒 Policy Engine</strong></td>
@@ -258,7 +258,7 @@ Test your CI pipelines before pushing. Guardian provides a Go-native framework f
 ```bash
 magex ci:static    # Static validation (no Docker required)
 magex ci:test      # Quick test with fast scenarios
-magex ci:verify    # Full 50-scenario verification
+magex ci:verify    # Full 52-scenario verification
 ```
 
 See **[guardian/README.md](guardian/README.md)** for complete documentation.
@@ -402,7 +402,8 @@ fortress.yml (Main Orchestrator)
 ├── contract-checks ──────────────► fortress-contract-checks.yml
 │   ├── migrations-lint             • squawk migration lint (opt-in)
 │   ├── migrations-apply            • Fresh, upgrade, schema check (opt-in)
-│   └── openapi                     • oasdiff breaking check + changelog, vacuum lint (opt-in)
+│   ├── openapi                     • oasdiff breaking check + changelog, vacuum lint (opt-in)
+│   └── generated-code              • go generate drift check (opt-in)
 │
 ├── status-check ─────────────────► Final validation (always runs)
 │
@@ -554,7 +555,7 @@ GoFortress automatically detects fork PRs and routes jobs safely:
 - `setup`, `warm-cache` — Infrastructure setup
 - `code-quality`, `pre-commit` — Linting and formatting
 - `benchmarks` — Performance testing
-- `contract-checks` — Migration lint and apply checks, OpenAPI breaking check and lint (opt-in; no secrets at all)
+- `contract-checks` — Migration lint and apply checks, OpenAPI breaking check and lint, generated-code drift check (opt-in; no secrets at all)
 
 **Fork-Unsafe Jobs** (skipped on forks):
 - `security` — Requires `OSSI_TOKEN`, `GITLEAKS_LICENSE`
@@ -745,6 +746,22 @@ MAGE_X_OPENAPI_SPECS=api/**/*.yaml,api/**/*.yml,api/**/*.json  # Comma-separated
 - **Lint** runs [vacuum](https://github.com/daveshanley/vacuum) with the repository's `.vacuum.yaml` or `.spectral.yaml` ruleset, or vacuum's recommended rules, and fails on findings at or above `MAGE_X_OPENAPI_LINT_FAIL_SEVERITY` (`error` by default).
 
 MAGE-X installs both tools with `go install` at the pinned `MAGE_X_OASDIFF_VERSION` and `MAGE_X_VACUUM_VERSION`, and the job caches them. Like the migration checks, the job takes no secrets, runs on fork pull requests, is skipped while both switches are off, and blocks the `🎯 All Tests Passed` check when it fails.
+
+</details>
+
+<details>
+<summary><strong><code>Contract Checks (Generated Code)</code></strong></summary>
+<br/>
+
+An optional check that committed generated code is up to date, run by the `generated-code` job of the same `contract-checks` workflow (off by default; requires MAGE-X v1.32.0+):
+
+```bash
+# In .github/env/90-project.env (defaults live in .github/env/10-generate.env)
+ENABLE_GENERATED_CODE_CHECK=true                  # magex generate:check
+MAGE_X_GENERATE_COMMAND="magex generate"          # go generate in every module (default)
+```
+
+`magex generate:check` runs the generation command on the clean checkout and fails when it changes, adds, or deletes any file, with an annotation on each out-of-date file and the diff in the log and step summary. Run `magex generate` and commit the result to fix it. Pin generators as go.mod `tool` directives (`//go:generate go tool stringer ...`); `MAGE_X_GENERATE_TOOLS` lists `module@vX.Y.Z` generators (exact versions only) that MAGE-X installs and caches instead.
 
 </details>
 
