@@ -1114,7 +1114,7 @@ jobs:
             echo "| **Migration Lint** | ❌ | Skipped |" >> $GITHUB_STEP_SUMMARY
           fi
           if [[ "$MIGRATION_APPLY_ENABLED" == "true" ]]; then
-            echo "| **Migration Apply Check** | ✅ | Fresh + upgrade from latest tag, contract checks job |" >> $GITHUB_STEP_SUMMARY
+            echo "| **Migration Apply Check** | ✅ | Fresh, upgrade from latest tag, schema comparison; contract checks job |" >> $GITHUB_STEP_SUMMARY
           else
             echo "| **Migration Apply Check** | ❌ | Skipped |" >> $GITHUB_STEP_SUMMARY
           fi
