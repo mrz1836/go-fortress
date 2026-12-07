@@ -1,0 +1,57 @@
+openapi: 3.0.3
+info:
+  title: Validation Items API
+  description: Throwaway validation spec (never merged) that proves the OpenAPI checks on a real run.
+  version: 0.1.0
+  contact:
+    name: GoFortress Validation
+    email: validation@example.invalid
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: https://items.api.invalid
+tags:
+  - name: items
+    description: Validation items.
+paths:
+  /v1/items/{id}:
+    get:
+      operationId: getItem
+      summary: Get an item
+      description: Returns the item with the given ID.
+      tags:
+        - items
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The item ID.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The item.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Item"
+        "404":
+          description: No item has this ID.
+components:
+  schemas:
+    Item:
+      type: object
+      description: A validation item.
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          description: The unique identifier of the item.
+          example: "42"
+        name:
+          type: string
+          description: The display name of the item.
+          example: Widget
