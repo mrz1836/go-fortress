@@ -110,7 +110,7 @@ A **Setup PostgreSQL Service** step then runs `magex postgres:setup` with the se
 DATABASE_URL=postgres://test:test@127.0.0.1:5432/test?sslmode=disable
 ```
 
-The variable name comes from `MAGE_X_POSTGRES_URL_ENV`. With the service off, the jobs run only an idle, digest-pinned busybox placeholder in the service slot, and no PostgreSQL step runs.
+The variable name comes from `MAGE_X_POSTGRES_URL_ENV`. With the service off, the jobs run only an idle busybox placeholder, pinned by tag and digest (the same one the Redis slot uses while Redis is off), in the service slot, and no PostgreSQL step runs.
 
 ### Locally
 
@@ -447,7 +447,7 @@ Invalid setting values fail before anything runs, with an error that names the v
 
 - **Least privilege.** `fortress-contract-checks.yml` starts from `permissions: {}`, and each job gets only `contents: read`. The checkout does not persist credentials, and the jobs take no secrets, so they run on fork pull requests too. They run the pull request's own migrate command and generators with nothing to steal, just as the test jobs run its tests.
 - **Pinned and verified tools.** squawk is a prebuilt binary: `magex` downloads it over HTTPS only (redirects included), accepts it only when its SHA-256 matches the committed pin for the platform, verifies it again before every run (a restored cache is never trusted), and runs it by absolute path. The constitution allows prebuilt binaries only under these conditions (Principle I, v1.1.0). oasdiff, vacuum, and `MAGE_X_GENERATE_TOOLS` are installed with `go install` at exact versions, verified by the Go checksum database, which `magex` never disables, and checked with `go version -m` before each run.
-- **Digest-pinned images.** The PostgreSQL image is pinned by `@sha256:` digest (setup warns when it is not), and so is the busybox placeholder used when the service is off.
+- **Digest-pinned images.** The PostgreSQL image is pinned by `@sha256:` digest (setup warns when it is not). The busybox placeholder used when the service is off is pinned by tag and digest, and every workflow and fixture repeats the same reference, which Guardian's `TestServiceImagePinsMatch` checks.
 - **No shell.** Configured commands are split into arguments and run directly. Expanded values never become extra arguments, and error messages name the command without repeating its arguments, which may hold expanded values.
 - **Escaped output.** Annotation messages and properties are escaped, and output that contains file names or tool messages is wrapped in `::stop-commands::`, so a crafted file name cannot inject a workflow command. Repository files (specs, the ignore file, the ruleset, init SQL, changed files) are never read through a symlink or from inside `.git`, and globs never reach into `.git`, so a pull request cannot make a check print another file, such as `.git/config`.
 - **Safe `GITHUB_ENV` writes.** `magex` exports variables with the heredoc form and a random delimiter (`NAME<<MAGEX_EOF_<random>`), so a value cannot add another variable, and it refuses reserved names such as `PATH` and `GITHUB_*`.
