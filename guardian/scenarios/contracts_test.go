@@ -133,7 +133,8 @@ const (
 	openapiContractWorkflow = "../../" + openapiContractFixture + "/.github/workflows/ci.yml"
 
 	// Output of each openapi-contract job as act printed it (magex at mage-x ebdda23,
-	// oasdiff v1.42.0, vacuum v0.43.0), trimmed to the lines the scenarios look at.
+	// unchanged at a94d958; oasdiff v1.42.0, vacuum v0.43.0), trimmed to the lines the
+	// scenarios look at.
 	// The messages hold backticks, so these are interpreted string literals.
 	oasBreakingOutput = "[CI/OpenAPI breaking (not allowed)]   | 00:07:47 [INFO] Checking OpenAPI specs for breaking changes since b5af53c42062 (b5af53c420624ef38ac271e7cc2d92d9ff38c094 via MAGE_X_BASE_REF)\n" +
 		"[CI/OpenAPI breaking (not allowed)]   ❗  ::error file=api/openapi.yaml,line=52,col=11,title=response-property-type-changed::GET /v1/users/{id}: the `id` response's property `type/format` changed from `string` to `integer/int64` for status `200`\n" +
@@ -170,9 +171,11 @@ const (
 		"[CI/OpenAPI breaking (additive change)]   ⚙  Summary - ## OpenAPI breaking changes\n\n" +
 		"Compared 1 spec with base `ee23e0857f0a (ee23e0857f0a798f13ce81f7ebdcd78f7f4a1074 via MAGE_X_BASE_REF)`.\n\n" +
 		"No breaking changes."
-	// oasSkippedOutput passes without comparing anything, so it proves nothing for OAS-006.
-	oasSkippedOutput = "[CI/OpenAPI breaking (additive change)]   ❓  ::notice::openapi:breaking skipped: no comparison base found (MAGE_X_OPENAPI_BASE=pr-base); set MAGE_X_BASE_REF, run in a pull_request or push workflow with enough history, or pass base=<ref>"
-	oasLintBadOutput = "[CI/OpenAPI lint (missing info description)]   | 00:17:00 [INFO] Linting 1 OpenAPI spec with vacuum (vacuum recommended rules, fail severity error)\n" +
+	// oasNothingChangedOutput and oasNoBaseOutput pass without comparing anything, so they
+	// prove nothing for OAS-006: no commit after the base, or no base on a push event.
+	oasNothingChangedOutput = "[CI/OpenAPI breaking (additive change)]   ❓  ::notice::openapi:breaking skipped: nothing changed since ee23e0857f0a (ee23e0857f0a798f13ce81f7ebdcd78f7f4a1074 via MAGE_X_BASE_REF)"
+	oasNoBaseOutput         = "[CI/OpenAPI breaking (additive change)]   🚧  ::warning::openapi:breaking skipped: no comparison base found (MAGE_X_OPENAPI_BASE=pr-base); set MAGE_X_BASE_REF, run in a pull_request or push workflow with enough history, or pass base=<ref>"
+	oasLintBadOutput        = "[CI/OpenAPI lint (missing info description)]   | 00:17:00 [INFO] Linting 1 OpenAPI spec with vacuum (vacuum recommended rules, fail severity error)\n" +
 		"[CI/OpenAPI lint (missing info description)]   ❗  ::error file=api/openapi.yaml,line=5,col=1,title=info-description::`info` section must have a `description` (error)\n" +
 		"[CI/OpenAPI lint (missing info description)]   | ❌ Error: OpenAPI lint findings at or above the fail severity: 1 finding at or above severity \"error\" (MAGE_X_OPENAPI_LINT_FAIL_SEVERITY)"
 	// oasLintOtherRuleOutput failed the lint on a different rule, which must not pass OAS-007.
@@ -292,7 +295,8 @@ func TestContractScenarios_Validate(t *testing.T) {
 		{name: "OAS-005 passes when the ignore file allows both changes", id: "OAS-005", exitCode: 0, output: oasIgnoreFileOutput, want: reporter.ResultPass},
 		{name: "OAS-005 fails when a different rule allowed the changes", id: "OAS-005", exitCode: 0, output: oasMajorOutput, want: reporter.ResultFail},
 		{name: "OAS-006 passes when the additions break nothing", id: "OAS-006", exitCode: 0, output: oasAdditiveOutput, want: reporter.ResultPass},
-		{name: "OAS-006 fails when the comparison was skipped", id: "OAS-006", exitCode: 0, output: oasSkippedOutput, want: reporter.ResultFail},
+		{name: "OAS-006 fails when nothing changed since the base", id: "OAS-006", exitCode: 0, output: oasNothingChangedOutput, want: reporter.ResultFail},
+		{name: "OAS-006 fails when no base was found", id: "OAS-006", exitCode: 0, output: oasNoBaseOutput, want: reporter.ResultFail},
 		{name: "OAS-006 fails when a breaking change was allowed", id: "OAS-006", exitCode: 0, output: oasAdditiveOutput + "\n" + oasMajorOutput, want: reporter.ResultFail},
 		{name: "OAS-007 passes when info-description fails the lint", id: "OAS-007", exitCode: 1, output: oasLintBadOutput, want: reporter.ResultPass},
 		{name: "OAS-007 fails when another rule failed the lint", id: "OAS-007", exitCode: 1, output: oasLintOtherRuleOutput, want: reporter.ResultFail},
