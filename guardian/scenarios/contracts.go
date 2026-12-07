@@ -18,13 +18,22 @@ const (
 	// PostgreSQL image and compiling the fixture's migration runner (apply).
 	contractsTimeout = 300 * time.Second
 
-	// Migration file names in the migrations-lint fixture.
-	unsafeLintMigration = `0002_index_email_and_retype_balance\.sql`
-	safeLintMigration   = `0003_index_created_at_and_add_display_name\.sql`
+	// Migration files in the migrations-lint fixture, as magex lists them.
+	unsafeLintMigration = `db/migrations/0002_index_email_and_retype_balance\.sql`
+	safeLintMigration   = `db/migrations/0003_index_created_at_and_add_display_name\.sql`
 
-	// squawk rules the unsafe migration breaks.
-	ruleConcurrentIndex = `require-concurrent-index-creation`
-	ruleColumnType      = `changing-column-type`
+	// magex migrations:lint output.
+	lintChangedSinceBase = `migrations:lint: checking migration files added or modified since [0-9a-f]{12} \([0-9a-f]{40} via MAGE_X_BASE_REF\)`
+	lintOneFile          = `Linting 1 migration file\(s\):`
+	lintClean            = `migrations:lint: squawk found no problems in 1 migration file\(s\)`
+	lintAnyFinding       = `\[squawk/`
+	ruleConcurrentIndex  = `error: \[squawk/require-concurrent-index-creation\]`
+	ruleColumnType       = `error: \[squawk/changing-column-type\]`
+
+	// magex migrations:apply output and the fixture runner's (cmd/migrate) lines.
+	applyFreshHeading   = `migrations:apply: === fresh: .* \(magex_migrate_fresh\) ===`
+	applyUpgradeHeading = `migrations:apply: === upgrade from v0\.1\.0: .* \(magex_migrate_upgrade\) ===`
+	migrateApplied0002  = `migrate: applied 0002_add_widget_color\.sql`
 
 	tagContracts  = "contracts"
 	tagMigrations = "migrations"
@@ -32,7 +41,7 @@ const (
 )
 
 func registerContractScenarios(r *Registry) {
-	// MIG-001: an unsafe migration fails the lint on both rules
+	// MIG-001: an unsafe migration fails the lint on exactly its two rules
 	r.Register(&Scenario{
 		ID:          "MIG-001",
 		Category:    CategoryTooling,
@@ -42,10 +51,13 @@ func registerContractScenarios(r *Registry) {
 		Job:         "unsafe",
 		Expected: ExpectedResult{
 			Status: StatusFailure,
+			// Positions are 1-based lines and columns of the statements in the fixture file.
 			LogPatterns: []string{
-				ruleConcurrentIndex,
-				ruleColumnType,
-				unsafeLintMigration,
+				lintOneFile,
+				unsafeLintMigration + `:9:1: ` + ruleConcurrentIndex,
+				unsafeLintMigration + `:12:43: ` + ruleColumnType,
+				`migrations:lint: squawk found 2 problem\(s\) in 1 migration file\(s\)`,
+				`Error: migrations:lint: squawk found problems in the migrations`,
 			},
 		},
 		Timeout: contractsTimeout,
@@ -62,8 +74,8 @@ func registerContractScenarios(r *Registry) {
 		Job:         "safe",
 		Expected: ExpectedResult{
 			Status:          StatusSuccess,
-			LogPatterns:     []string{safeLintMigration},
-			ExcludePatterns: []string{ruleConcurrentIndex, ruleColumnType},
+			LogPatterns:     []string{lintOneFile, safeLintMigration, lintClean},
+			ExcludePatterns: []string{lintAnyFinding},
 		},
 		Timeout: contractsTimeout,
 		Tags:    []string{tagContracts, tagMigrations, "squawk", tagSlow},
@@ -79,9 +91,14 @@ func registerContractScenarios(r *Registry) {
 		Job:         "changed-only",
 		Expected: ExpectedResult{
 			Status:      StatusSuccess,
-			LogPatterns: []string{safeLintMigration},
-			// The base commit holds the unsafe migration: it must not be linted or listed.
-			ExcludePatterns: []string{unsafeLintMigration, ruleConcurrentIndex, ruleColumnType},
+			LogPatterns: []string{lintChangedSinceBase, lintOneFile, safeLintMigration, lintClean},
+			// The base commit holds the unsafe migration: it must not be linted or listed,
+			// and the check must not pass by skipping squawk altogether.
+			ExcludePatterns: []string{
+				unsafeLintMigration,
+				lintAnyFinding,
+				`no migration files were added or modified`,
+			},
 		},
 		Timeout: contractsTimeout,
 		Tags:    []string{tagContracts, tagMigrations, "squawk", tagSlow},
@@ -98,18 +115,22 @@ func registerContractScenarios(r *Registry) {
 		Expected: ExpectedResult{
 			Status: StatusSuccess,
 			LogPatterns: []string{
-				`migrate: applied 0001_create_widgets\.sql`,
-				`migrate: applied 0002_add_widget_color\.sql`,
-				// Only the upgrade run finds v0.1.0's migration already applied.
+				applyFreshHeading,
+				`migrations:apply: fresh passed in`,
+				applyUpgradeHeading,
+				// HEAD's runner finds v0.1.0's migration applied, then applies the new one.
 				`migrate: already applied 0001_create_widgets\.sql`,
+				migrateApplied0002,
+				`migrations:apply: upgrade from v0\.1\.0 passed in`,
+				`migrations:apply: dropped scratch database\(s\) magex_migrate_fresh, magex_migrate_upgrade`,
 			},
-			ExcludePatterns: []string{`SQLSTATE`},
+			ExcludePatterns: []string{`SQLSTATE`, `no release tag found`},
 		},
 		Timeout: contractsTimeout,
 		Tags:    []string{tagContracts, tagMigrations, "postgres", tagSlow},
 	})
 
-	// MIG-005: a migration with a syntax error fails the apply check
+	// MIG-005: a migration with a syntax error fails the apply check in the fresh phase
 	r.Register(&Scenario{
 		ID:          "MIG-005",
 		Category:    CategoryTooling,
@@ -120,9 +141,12 @@ func registerContractScenarios(r *Registry) {
 		Expected: ExpectedResult{
 			Status: StatusFailure,
 			LogPatterns: []string{
+				applyFreshHeading,
 				`apply 0002_add_widget_color\.sql: ERROR: syntax error at or near "DEFALT" \(SQLSTATE 42601\)`,
+				`migrations:apply: upgrade +not run`,
+				`Error: migrations:apply: migration check failed: fresh failed while running MAGE_X_MIGRATE_COMMAND`,
 			},
-			ExcludePatterns: []string{`migrate: applied 0002_add_widget_color\.sql`},
+			ExcludePatterns: []string{migrateApplied0002},
 		},
 		Timeout: contractsTimeout,
 		Tags:    []string{tagContracts, tagMigrations, "postgres", tagSlow},
