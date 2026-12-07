@@ -18,11 +18,15 @@
 #
 #  Every job follows the same shape: checkout with full history and tags, parse the
 #  env JSON, set up Go and MAGE-X, restore the job's pinned MAGE-X tools
-#  (./.github/actions/cache-magex-tools, when the targets install any), then run the
-#  targets from the repository root, where magex loads .github/env/*.env itself. To
-#  add a check: add its switch to setup-config's "Configure Contract Checks" step
-#  (which also sets contract-checks-enabled), add an input here and a job of that
-#  shape gated on it, and pass the switch from the contract-checks job in fortress.yml.
+#  (./.github/actions/cache-magex-tools, when the targets install any), run the
+#  targets from the repository root, where magex loads .github/env/*.env itself, and
+#  finally save the tools the run installed, also after a failed check (not after a
+#  cancellation or an exact cache hit). To add a check: add its switch to
+#  setup-config's "Configure Contract Checks" step (which also sets
+#  contract-checks-enabled), add an input here and a job of that shape gated on it,
+#  and pass the switch from the contract-checks job in fortress.yml.
+#
+#  Guide: .github/docs/database-checks.md
 #
 #  Security: no secrets are accepted and every job has read-only contents permission,
 #  so the checks are safe to run on fork pull requests. Inputs reach shell code only
@@ -185,9 +189,11 @@ jobs:
           use-local: ${{ env.MAGE_X_USE_LOCAL }}
 
       # --------------------------------------------------------------------
-      # Restore the pinned squawk binary (keyed on the squawk pins)
+      # Restore the pinned squawk binary (keyed on the squawk pins). squawk is
+      # a prebuilt release binary, so the Go version is not part of the key.
       # --------------------------------------------------------------------
-      - name: 💾 Cache MAGE-X tools (squawk)
+      - name: 💾 Restore MAGE-X tools (squawk)
+        id: magex-tools
         uses: ./.github/actions/cache-magex-tools
         with:
           cache-name: migrations-lint
@@ -204,6 +210,17 @@ jobs:
       # --------------------------------------------------------------------
       - name: 🧾 Lint migrations (squawk)
         run: magex migrations:lint
+
+      # --------------------------------------------------------------------
+      # Save squawk, also when the lint failed (not after a cancellation, and
+      # not after an exact cache hit, since a cache entry cannot be replaced)
+      # --------------------------------------------------------------------
+      - name: 💾 Save MAGE-X tools (squawk)
+        if: ${{ !cancelled() && steps.magex-tools.outcome == 'success' && steps.magex-tools.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/cache-magex-tools
+        with:
+          mode: save
+          key: ${{ steps.magex-tools.outputs.key }}
 
   # ----------------------------------------------------------------------------------
   # Migration Apply Check (PostgreSQL)
@@ -364,12 +381,14 @@ jobs:
           use-local: ${{ env.MAGE_X_USE_LOCAL }}
 
       # --------------------------------------------------------------------
-      # Restore oasdiff and vacuum (keyed on their versions). The switches are
-      # part of the key because they decide which tools the cache holds:
-      # enabling the other check later starts a new cache instead of
-      # restoring one without its tool (an exact match is never saved again).
+      # Restore oasdiff and vacuum (keyed on their versions and on
+      # GO_PRIMARY_VERSION, because go install builds them with the job's
+      # Go). The switches are part of the key because they decide which
+      # tools the cache holds: enabling the other check later starts a new
+      # cache instead of restoring one without its tool (an exact match is
+      # never saved again).
       # --------------------------------------------------------------------
-      - name: 💾 Cache MAGE-X tools (oasdiff, vacuum)
+      - name: 💾 Restore MAGE-X tools (oasdiff, vacuum)
         id: magex-tools
         uses: ./.github/actions/cache-magex-tools
         with:
@@ -377,6 +396,7 @@ jobs:
           pin-vars: |
             MAGE_X_OASDIFF_VERSION
             MAGE_X_VACUUM_VERSION
+            GO_PRIMARY_VERSION
             ENABLE_OPENAPI_BREAKING_CHECK
             ENABLE_OPENAPI_LINT
 
@@ -405,6 +425,17 @@ jobs:
         if: ${{ !cancelled() && inputs.openapi-lint-enabled == 'true' && steps.magex-tools.outcome == 'success' }}
         run: magex openapi:lint
 
+      # --------------------------------------------------------------------
+      # Save oasdiff and vacuum, also when a check failed (vacuum takes minutes
+      # to build); not after a cancellation or an exact cache hit
+      # --------------------------------------------------------------------
+      - name: 💾 Save MAGE-X tools (oasdiff, vacuum)
+        if: ${{ !cancelled() && steps.magex-tools.outcome == 'success' && steps.magex-tools.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/cache-magex-tools
+        with:
+          mode: save
+          key: ${{ steps.magex-tools.outputs.key }}
+
   # ----------------------------------------------------------------------------------
   # Generated Code Check (go generate drift)
   #
@@ -417,8 +448,8 @@ jobs:
   #
   # Generators pinned as go.mod tool directives need no install step. Those listed in
   # MAGE_X_GENERATE_TOOLS (exact module@vX.Y.Z) are go-installed by magex into its
-  # gotools cache, restored here only when the list is set (an empty tool cache would
-  # only produce a save warning). The key covers the list, MAGE_X_VERSION, and
+  # gotools cache, restored and saved here only when the list is set (without tools
+  # there is nothing to cache). The key covers the list, MAGE_X_VERSION, and
   # GO_PRIMARY_VERSION, because go install builds the tools with the job's Go. The full
   # history is checked out like the other checks, so generators that read git metadata
   # (tags, git describe) see what a developer's clone has.
@@ -471,7 +502,8 @@ jobs:
       # --------------------------------------------------------------------
       # Restore the MAGE_X_GENERATE_TOOLS binaries (only when tools are listed)
       # --------------------------------------------------------------------
-      - name: 💾 Cache MAGE-X tools (generators)
+      - name: 💾 Restore MAGE-X tools (generators)
+        id: magex-tools
         if: env.MAGE_X_GENERATE_TOOLS != ''
         uses: ./.github/actions/cache-magex-tools
         with:
@@ -486,3 +518,15 @@ jobs:
       # --------------------------------------------------------------------
       - name: 🧬 Check generated code (magex generate:check)
         run: magex generate:check
+
+      # --------------------------------------------------------------------
+      # Save the generators, also when the check failed (skipped when no
+      # tools are listed, after a cancellation, or after an exact cache hit).
+      # The save reads only magex's cache under $HOME, never the workspace.
+      # --------------------------------------------------------------------
+      - name: 💾 Save MAGE-X tools (generators)
+        if: ${{ !cancelled() && steps.magex-tools.outcome == 'success' && steps.magex-tools.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/cache-magex-tools
+        with:
+          mode: save
+          key: ${{ steps.magex-tools.outputs.key }}
