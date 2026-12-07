@@ -621,6 +621,13 @@ func TestBuildArgs(t *testing.T) {
 			expected: []string{"--platform", "ubuntu-latest=catthehacker/ubuntu:act-latest", "--platform", "ubuntu-22.04=catthehacker/ubuntu:act-22.04", "--platform", "ubuntu-24.04=catthehacker/ubuntu:act-latest", "--reuse"},
 		},
 		{
+			name: "private action cache",
+			opts: runner.RunOptions{
+				ActionCachePath: "/cache/act-actions/worker-2",
+			},
+			expected: []string{"--platform", "ubuntu-latest=catthehacker/ubuntu:act-latest", "--platform", "ubuntu-22.04=catthehacker/ubuntu:act-22.04", "--platform", "ubuntu-24.04=catthehacker/ubuntu:act-latest", "--action-cache-path", "/cache/act-actions/worker-2"},
+		},
+		{
 			name: "all options",
 			opts: runner.RunOptions{ //nolint:gosec // G101: test fixture path, not a real credential
 				WorkflowFile:  "release.yml",

@@ -257,9 +257,28 @@ func (r *TerminalReporter) writeScenarioResults(w io.Writer, results []ScenarioR
 		if len(res.MissingPatterns) > 0 {
 			_, _ = fmt.Fprintf(w, "      %s %v\n", r.yellow("Missing:"), res.MissingPatterns)
 		}
+
+		for _, retry := range res.Retries {
+			_, _ = fmt.Fprintf(w, "      %s attempt %d failed in %s before any job step ran (%s)\n",
+				r.yellow("Retried:"), retry.Attempt, formatDuration(retry.Duration), retry.Reason)
+		}
+
+		if res.Status != ResultPass && res.OutputTail != "" {
+			r.writeOutputTail(w, res.OutputTail)
+		}
 	}
 
 	_, _ = fmt.Fprintln(w)
+}
+
+// writeOutputTail prints the end of act's output for a scenario that did not
+// pass, indented under the scenario line.
+func (r *TerminalReporter) writeOutputTail(w io.Writer, tail string) {
+	_, _ = fmt.Fprintf(w, "      %s\n", r.dim("act output (tail):"))
+
+	for _, line := range strings.Split(tail, "\n") {
+		_, _ = fmt.Fprintf(w, "        | %s\n", line)
+	}
 }
 
 // writeRunnerSkipped outputs information when scenarios cannot execute.
@@ -362,6 +381,11 @@ func (r *TerminalReporter) writeScenarioSummary(w io.Writer, summary *ReportSumm
 			summary.FailedScenarios,
 			summary.SkippedScenarios,
 			summary.ErrorScenarios)
+	}
+
+	if summary.Retries > 0 {
+		_, _ = fmt.Fprintf(w, "  Retries: %d (%s) after act failed to start the job\n",
+			summary.Retries, pluralize(summary.RetriedScenarios, "scenario"))
 	}
 
 	return scenariosSkipped

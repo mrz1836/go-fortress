@@ -228,6 +228,15 @@ func (Ci) Scenario(ctx context.Context) error {
 		_, _ = fmt.Fprintf(os.Stdout, "Missing patterns: %v\n", result.MissingPatterns)
 	}
 
+	for _, retry := range result.Retries {
+		_, _ = fmt.Fprintf(os.Stdout, "Retried: attempt %d failed in %s before any job step ran (%s)\n",
+			retry.Attempt, retry.Duration, retry.Reason)
+	}
+
+	if result.Status != reporter.ResultPass && result.OutputTail != "" {
+		_, _ = fmt.Fprintf(os.Stdout, "act output (tail):\n%s\n", result.OutputTail)
+	}
+
 	if result.Status != reporter.ResultPass {
 		return fmt.Errorf("%w: %s", errScenarioFailed, name)
 	}
