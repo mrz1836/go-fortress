@@ -296,9 +296,10 @@ In CI the `openapi` job (`📜 OpenAPI Checks`) runs, in order:
 ### Breaking-change check
 
 - **Base.** With `MAGE_X_OPENAPI_BASE=pr-base` (the default), the pull request's base branch, or the commit before a push; `MAGE_X_BASE_REF` overrides both. A push that creates a ref, such as a release tag, has no such base, so the check is skipped there with a warning annotation and a job summary line, and the job passes; the pull request already compared the change. With `last-tag`, the base is the highest `vX.Y.Z` tag reachable from `HEAD` that does not point at `HEAD` itself, so a tag push compares the new release with the previous one.
-- **When it runs.** Whenever any committed file differs between the base and `HEAD`, because a breaking change can sit in an external `$ref` outside the globs. When nothing changed, it passes with a notice.
+- **When it runs.** Whenever the `HEAD` tree differs from the base tree (symlinks and submodules included), because a breaking change can sit in an external `$ref` outside the globs. When the trees are identical, it passes with a notice. In a shallow clone, a missing base is an error in GitHub Actions; the contract-check jobs fetch the full history.
 - **Comparison.** The base commit is checked out into a temporary git worktree, so external `$ref`s resolve against the base tree, and every spec present at the base or `HEAD` is compared with oasdiff. A new spec passes with a notice. A removed spec is a breaking change (`api-spec-removed`). A spec moved with byte-identical content is a rename and is compared with its old path.
-- **oasdiff configuration.** oasdiff runs in the base worktree, so only the base's `.oasdiff.*` file applies: a pull request cannot loosen its own check by editing it. `magex` prints a notice when it changed.
+- **oasdiff configuration.** oasdiff runs in the base worktree with the base's own configuration: `.oasdiff.*`, else the legacy `oasdiff.*`, else none. A pull request cannot loosen its own check by editing that file; `magex` prints a notice when it changed. A base configuration that is a symlink or does not load is skipped with a warning, so it cannot block the change that fixes it.
+- **Tool environment.** oasdiff and vacuum run without any `OASDIFF_*` or `VACUUM_*` variable, so an env file in the checkout cannot reconfigure them behind the reported settings.
 - **Results.** oasdiff rates each change as breaking, a warning, or information. A breaking change that no allow rule covers is an error annotation on the spec (or on the external `$ref` file), a row in the job summary, and fails the check. An allowed one is a warning annotation that names every rule that matched, such as `[allowed by major version bump (1.4.0 -> 2.0.0)]`. oasdiff warnings are warning annotations and never fail.
 
 ### Allow rules
@@ -312,7 +313,7 @@ A breaking change passes when any enabled rule matches it:
 | Path version bump  | `MAGE_X_OPENAPI_ALLOW_BREAKING_ON_PATH_VERSION` (`true`) | The change is on a versioned path whose family has a higher version at `HEAD` than at the base | removing `/v1/users` once `/v2/users` exists       |
 | Ignore file        | `MAGE_X_OPENAPI_IGNORE_FILE` (`.oasdiff-ignore` if present) | A line of the file lists the change                                           | see below                                                        |
 
-Versions are read leniently: `0.3`, `v0.3.1`, and `0.3.1-beta` are pre-v1. A version that does not parse (`latest`, `1.x`, or none) turns the version rules off for that spec, with a notice. Dates and calendar versions (`2024-11-15`, `20241115`, `2024.11.0`) are not semantic versions, so neither version rule applies to them.
+Versions are read leniently: `0.3`, `v0.3.1`, and `0.3.1-beta` are pre-v1. A version that does not parse (`latest`, `1.x`, or none) turns the version rules off for that spec, with a notice. Dates and calendar versions with a four-digit year (`2024-11-15`, `20241115`, `2024.11.0`) are not semantic versions, so neither version rule applies to them. Calendar versions with a two-digit year (`24.11.0`) cannot be told apart from semantic versions: `24.11.0` to `25.1.0` counts as a major version bump, so turn `MAGE_X_OPENAPI_ALLOW_BREAKING_ON_MAJOR` off if your API uses them.
 
 A path's **family** is everything before its first segment that is `v` followed by digits:
 
@@ -342,10 +343,19 @@ api-spec-removed api/legacy/openapi.yaml retired in favour of api/v2/openapi.yam
 - A base spec still at a framework's default `0.x` version (`0.0.1`, `0.1.0`) allows every breaking change. If clients already rely on the API, set a real `info.version` or turn the pre-v1 rule off.
 - A major version bump allows every breaking change in that spec, so review a major release's whole diff.
 - For a strict policy, set all three `MAGE_X_OPENAPI_ALLOW_BREAKING_*` settings to `false`: only the ignore file can then allow a breaking change, one reviewed line at a time.
+- Apart from oasdiff's own configuration, everything that steers the check comes from the pull request itself: the `MAGE_X_*` settings in `.github/env/` (the allow rules included), `.oasdiff-ignore`, and the lint ruleset. A pull request that edits them changes its own check, visibly in its diff. To require review by the API's owners, list them in `CODEOWNERS`:
+
+  ```text
+  /.github/env/   @your-org/api-owners
+  /.oasdiff*      @your-org/api-owners
+  /oasdiff.*      @your-org/api-owners
+  /.vacuum*       @your-org/api-owners
+  /.spectral*     @your-org/api-owners
+  ```
 
 ### Lint
 
-`magex openapi:lint` runs vacuum on every spec with the ruleset from `MAGE_X_OPENAPI_LINT_RULESET`, else `.vacuum.yaml`, `.vacuum.yml`, `.spectral.yaml`, `.spectral.yml`, or `.spectral.json` when one exists, else vacuum's recommended rules. A ruleset must be a YAML or JSON mapping with a top-level `extends` or `rules` key:
+`magex openapi:lint` runs vacuum on every spec with the ruleset from `MAGE_X_OPENAPI_LINT_RULESET`, else `.vacuum.yaml`, `.vacuum.yml`, `.spectral.yaml`, `.spectral.yml`, or `.spectral.json` when one exists, else vacuum's recommended rules. The ruleset is read at `HEAD` and must enable something: an `extends` that is not empty or entirely `off`, or a `rules` mapping with a rule that is not `off`. Anything else, such as `{}`, `rules: {}`, or `extends: [[vacuum:oas, off]]`, is a configuration error:
 
 ```yaml
 # .vacuum.yaml
@@ -419,9 +429,9 @@ Generators that are not Go programs are not installed by either mechanism; the j
 | PostgreSQL setup   | Server ready, extensions and init SQL applied, URL exported   | Server not ready within the retries; an extension or init SQL statement fails; an init SQL file is missing or a symlink                  | (none)                                                                                                              |
 | Migration lint     | No violation in the selected files                            | Any squawk violation; globs match no file; an invalid squawk config                                                                       | No migration changed since the base; every selected file excluded by `excluded_paths`; a tag push (lint skipped)   |
 | Migration apply    | Every phase that ran passed                                   | The command exits non-zero or times out; a run added no tables to its scratch database; the schemas differ; PostgreSQL is unreachable    | No release tag, or a release with no migrations yet (the upgrade and the schema comparison are skipped); `pg_dump` unavailable (comparison skipped) |
-| OpenAPI breaking   | No breaking change, or every one allowed                      | A breaking change no rule allows; no base in a `pull_request` or `merge_group` run; globs match no spec                                  | Nothing changed since the base; no base on a push, such as a tag push (a warning annotation); `last-tag` before the first release |
+| OpenAPI breaking   | No breaking change, or every one allowed                      | A breaking change no rule allows; no base in a `pull_request` or `merge_group` run, or in a shallow clone; globs match no spec          | Identical trees since the base; no base on a push, such as a tag push (a warning annotation); `last-tag` before the first release |
 | OpenAPI changelog  | Always, unless it errors                                      | Only configuration or tool errors                                                                                                         | (none)                                                                                                              |
-| OpenAPI lint       | No finding at or above the fail severity                      | A finding at or above it; globs match no spec; an invalid ruleset                                                                         | (none)                                                                                                              |
+| OpenAPI lint       | No finding at or above the fail severity                      | A finding at or above it; globs match no spec; a ruleset that enables nothing or does not load                                           | (none)                                                                                                              |
 | Generated code     | The command changed no file                                   | A file changed, was added, or was deleted; the tree was dirty before the command; the command failed or timed out; `magex generate` found no Go module | No `//go:generate` directive found (nothing to generate)                                                            |
 
 Two rules hold for every check:
@@ -441,7 +451,9 @@ Invalid setting values fail before anything runs, with an error that names the v
 - **No shell.** Configured commands are split into arguments and run directly. Expanded values never become extra arguments, and error messages name the command without repeating its arguments, which may hold expanded values.
 - **Escaped output.** Annotation messages and properties are escaped, and output that contains file names or tool messages is wrapped in `::stop-commands::`, so a crafted file name cannot inject a workflow command. Repository files (specs, the ignore file, the ruleset, init SQL, changed files) are never read through a symlink or from inside `.git`, and globs never reach into `.git`, so a pull request cannot make a check print another file, such as `.git/config`.
 - **Safe `GITHUB_ENV` writes.** `magex` exports variables with the heredoc form and a random delimiter (`NAME<<MAGEX_EOF_<random>`), so a value cannot add another variable, and it refuses reserved names such as `PATH` and `GITHUB_*`.
-- **The base's oasdiff configuration.** Only the base commit's `.oasdiff.*` file applies, so a pull request cannot relax its own breaking-change check.
+- **The base's oasdiff configuration.** Only the base commit's `.oasdiff.*` (or legacy `oasdiff.*`) file applies, so a pull request cannot relax its own breaking-change check through it, and oasdiff and vacuum ignore `OASDIFF_*` and `VACUUM_*` variables. The `MAGE_X_*` settings, the ignore file, and the ruleset do come from the pull request; protect them with `CODEOWNERS` (see the policy consequences above).
+- **External `$ref`s.** `magex` never reads a repository file through a symlink, but oasdiff and vacuum follow a spec's external `$ref`s on their own, including symlinks, absolute paths, and URLs. The jobs hold no secrets, so a crafted reference has nothing to read beyond the runner.
+- **`pull_request`, not `pull_request_target`.** The contract checks run on `pull_request` events, where the job has no secrets. Running them in a `pull_request_target` job, which has secrets, would execute the pull request's code there; `magex` takes no comparison base from such events, and the breaking-change check then fails with that advice.
 - **Local PostgreSQL.** `postgres:up` publishes the server on `127.0.0.1` only, keeps its data on tmpfs, and removes only containers `magex` created. In CI the service lives for one job on an ephemeral runner.
 - **The fixed test password is not a secret.** `MAGE_X_POSTGRES_PASSWORD=test` protects a throwaway database that holds only test data. It lives in a committed file so it reaches the container, `magex`, and the URL without secrets plumbing, and it is not masked, which would garble every "test" in the logs. Never point these settings at a database that holds real data.
 - **Init SQL is code.** Files in `MAGE_X_POSTGRES_INIT_SQL` are psql scripts: meta-commands such as `\!` run programs wherever psql runs. Review them like the rest of the repository.
@@ -590,12 +602,12 @@ Every setting the four env files define, with its default, plus `MAGE_X_MIGRATE_
 | `MAGE_X_OPENAPI_SPECS`                          | `api/**/*.yaml,api/**/*.yml,api/**/*.json`  | Comma-separated globs of the specs; files without a top-level `openapi` or `swagger` key are skipped. Globs that match no spec fail the check.       |
 | `MAGE_X_OPENAPI_BASE`                           | `pr-base`                                   | `pr-base`: the pull request base or the commit before a push (`MAGE_X_BASE_REF` overrides). `last-tag`: the latest release tag below `HEAD`.          |
 | `MAGE_X_OPENAPI_ALLOW_BREAKING_PRE_V1`          | `true`                                      | Allow breaking changes while the base spec's `info.version` is below 1.0.0.                                                                           |
-| `MAGE_X_OPENAPI_ALLOW_BREAKING_ON_MAJOR`        | `true`                                      | Allow breaking changes when `info.version` gains a major version.                                                                                     |
+| `MAGE_X_OPENAPI_ALLOW_BREAKING_ON_MAJOR`        | `true`                                      | Allow breaking changes when `info.version` gains a major version. Two-digit-year calendar versions (`24.11.0`) count as semantic versions.           |
 | `MAGE_X_OPENAPI_ALLOW_BREAKING_ON_PATH_VERSION` | `true`                                      | Allow breaking changes on a versioned path when its family gains a higher `/vN` version.                                                              |
 | `MAGE_X_OPENAPI_IGNORE_FILE`                    | (none: `.oasdiff-ignore` when it exists)    | oasdiff ignore file of accepted breaking changes, inside the repository. A missing file, a symlink, or a path outside the repository is an error.    |
 | `MAGE_X_OASDIFF_VERSION`                        | `v1.42.0`                                   | oasdiff module version, exact `vX.Y.Z`, installed with `go install`.                                                                                  |
 | `MAGE_X_VACUUM_VERSION`                         | `v0.43.0`                                   | vacuum module version, exact `vX.Y.Z`, installed with `go install`.                                                                                   |
-| `MAGE_X_OPENAPI_LINT_RULESET`                   | (none: `.vacuum.yaml` or `.spectral.yaml`)  | vacuum or Spectral ruleset inside the repository. Empty: a default ruleset file when one exists, else vacuum's recommended rules.                     |
+| `MAGE_X_OPENAPI_LINT_RULESET`                   | (none: `.vacuum.yaml` or `.spectral.yaml`)  | vacuum or Spectral ruleset inside the repository, read at `HEAD`; it must enable at least one rule. Empty: a default ruleset file when one exists, else vacuum's recommended rules. |
 | `MAGE_X_OPENAPI_LINT_FAIL_SEVERITY`             | `error`                                     | Lowest vacuum severity that fails the lint: `error`, `warn`, `info`, `hint`, or `none` (report only).                                                 |
 
 ### 10-generate.env
