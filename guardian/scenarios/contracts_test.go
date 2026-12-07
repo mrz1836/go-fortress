@@ -20,36 +20,70 @@ const (
 	migrationsLintWorkflow  = "../../" + migrationsLintFixture + "/.github/workflows/ci.yml"
 	migrationsApplyWorkflow = "../../" + migrationsApplyFixture + "/.github/workflows/ci.yml"
 
-	// Representative output (as act prints it) for each migrations-lint job.
-	lintUnsafeOutput = `[CI/Migration lint (unsafe change)]   | db/migrations/0002_index_email_and_retype_balance.sql:8:0: warning: require-concurrent-index-creation during normal index creation, table updates are blocked, but reads are still allowed
-[CI/Migration lint (unsafe change)]   | db/migrations/0002_index_email_and_retype_balance.sql:11:42: warning: changing-column-type changing a column type rewrites the table under an ` + "`access exclusive`" + ` lock
-[CI/Migration lint (unsafe change)]   | Found 2 issues in 1 file (checked 1 source file)`
-	lintSafeOutput = `[CI/Migration lint (safe change)]   | Linting 1 migration file:
+	// Output of each migrations-lint job as act printed it (magex at mage-x 4213a36,
+	// squawk v2.74.0), trimmed to the lines the scenarios look at.
+	lintUnsafeOutput = `[CI/Migration lint (unsafe change)]   | migrations:lint: checking migration files added or modified since 68fcbec1a64b (68fcbec1a64b14fa1a735fbfdd6e99923fef2ff5 via MAGE_X_BASE_REF)
+[CI/Migration lint (unsafe change)]   | Linting 1 migration file(s):
+[CI/Migration lint (unsafe change)]   |   db/migrations/0002_index_email_and_retype_balance.sql
+[CI/Migration lint (unsafe change)]   | migrations:lint: running squawk --reporter=json --pg-version=18.7 (PostgreSQL version from the MAGE_X_POSTGRES_IMAGE tag)
+[CI/Migration lint (unsafe change)]   | db/migrations/0002_index_email_and_retype_balance.sql:9:1: error: [squawk/require-concurrent-index-creation] during normal index creation, table updates are blocked, but reads are still allowed
+[CI/Migration lint (unsafe change)]   | db/migrations/0002_index_email_and_retype_balance.sql:12:43: error: [squawk/changing-column-type] changing a column type rewrites the table under an ` + "`access exclusive`" + ` lock
+[CI/Migration lint (unsafe change)]   | migrations:lint: squawk found 2 problem(s) in 1 migration file(s)
+[CI/Migration lint (unsafe change)]   | ❌ Error: migrations:lint: squawk found problems in the migrations: 2 problem(s) in 1 file(s); fix them, or configure rules in .squawk.toml (see MAGE_X_SQUAWK_CONFIG)`
+	lintSafeOutput = `[CI/Migration lint (safe change)]   | migrations:lint: checking migration files added or modified since 2bab20cccab0 (2bab20cccab0eb645a70a1b8a8925230b577bf20 via MAGE_X_BASE_REF)
+[CI/Migration lint (safe change)]   | Linting 1 migration file(s):
 [CI/Migration lint (safe change)]   |   db/migrations/0003_index_created_at_and_add_display_name.sql
-[CI/Migration lint (safe change)]   | No issues found`
-	lintChangedOnlyOutput = `[CI/Migration lint (changed files only)]   | Linting 1 migration file:
+[CI/Migration lint (safe change)]   | migrations:lint: running squawk --reporter=json --pg-version=18.7 (PostgreSQL version from the MAGE_X_POSTGRES_IMAGE tag)
+[CI/Migration lint (safe change)]   | migrations:lint: squawk found no problems in 1 migration file(s)`
+	lintChangedOnlyOutput = `[CI/Migration lint (changed files only)]   | migrations:lint: checking migration files added or modified since 63219a27cbed (63219a27cbed61674dda838eb0904e49cd0535dd via MAGE_X_BASE_REF)
+[CI/Migration lint (changed files only)]   | Linting 1 migration file(s):
 [CI/Migration lint (changed files only)]   |   db/migrations/0003_index_created_at_and_add_display_name.sql
-[CI/Migration lint (changed files only)]   | No issues found`
-	// lintAllFilesOutput is what changed-only mode must never produce: the shipped
-	// unsafe migration listed even though the lint passed.
-	lintAllFilesOutput = `[CI/Migration lint (changed files only)]   | Linting 3 migration files:
+[CI/Migration lint (changed files only)]   | migrations:lint: running squawk --reporter=json --pg-version=18.7 (PostgreSQL version from the MAGE_X_POSTGRES_IMAGE tag)
+[CI/Migration lint (changed files only)]   | migrations:lint: squawk found no problems in 1 migration file(s)`
+	// lintNoBaseOutput is what changed-only mode prints without a comparison base:
+	// every file is linted, including the shipped unsafe migration.
+	lintNoBaseOutput = `[CI/Migration lint (changed files only)]   | migrations:lint: no comparison base found (set MAGE_X_BASE_REF to choose one); linting every migration file
+[CI/Migration lint (changed files only)]   | Linting 3 migration file(s):
 [CI/Migration lint (changed files only)]   |   db/migrations/0001_create_accounts.sql
 [CI/Migration lint (changed files only)]   |   db/migrations/0002_index_email_and_retype_balance.sql
-[CI/Migration lint (changed files only)]   |   db/migrations/0003_index_created_at_and_add_display_name.sql`
+[CI/Migration lint (changed files only)]   |   db/migrations/0003_index_created_at_and_add_display_name.sql
+[CI/Migration lint (changed files only)]   | db/migrations/0002_index_email_and_retype_balance.sql:9:1: error: [squawk/require-concurrent-index-creation] during normal index creation, table updates are blocked, but reads are still allowed
+[CI/Migration lint (changed files only)]   | migrations:lint: squawk found 2 problem(s) in 3 migration file(s)`
+	// lintSkippedOutput passes without running squawk, so it proves nothing about changed-only mode.
+	lintSkippedOutput = `[CI/Migration lint (changed files only)]   ❓  ::notice::migrations:lint: no migration files were added or modified since 63219a27cbed (63219a27cbed61674dda838eb0904e49cd0535dd via MAGE_X_BASE_REF); skipped squawk (all=true lints every migration file)`
 
-	// Representative output for each migrations-apply job.
-	applyFreshAndUpgradeOutput = `[CI/Migration apply (fresh and upgrade)]   | migrate: applied 0001_create_widgets.sql
-[CI/Migration apply (fresh and upgrade)]   | migrate: applied 0002_add_widget_color.sql
+	// Output of each migrations-apply job as act printed it, trimmed likewise.
+	applyFreshAndUpgradeOutput = `[CI/Migration apply (fresh and upgrade)]   | migrations:apply: upgrade check starts from v0.1.0, the latest release tag reachable from HEAD
+[CI/Migration apply (fresh and upgrade)]   | migrations:apply: === fresh: every migration on an empty database (magex_migrate_fresh) ===
 [CI/Migration apply (fresh and upgrade)]   | migrate: applied 0001_create_widgets.sql
+[CI/Migration apply (fresh and upgrade)]   | migrate: applied 0002_add_widget_color.sql
+[CI/Migration apply (fresh and upgrade)]   | migrations:apply: fresh passed in 5.925s
+[CI/Migration apply (fresh and upgrade)]   | migrations:apply: === upgrade from v0.1.0: the migrations of v0.1.0, then HEAD's, on one database (magex_migrate_upgrade) ===
+[CI/Migration apply (fresh and upgrade)]   | migrations:apply: step 1/2: the migrations of v0.1.0, from a temporary worktree
+[CI/Migration apply (fresh and upgrade)]   | migrate: applied 0001_create_widgets.sql
+[CI/Migration apply (fresh and upgrade)]   | migrations:apply: step 2/2: HEAD's migrations on top of v0.1.0
 [CI/Migration apply (fresh and upgrade)]   | migrate: already applied 0001_create_widgets.sql
-[CI/Migration apply (fresh and upgrade)]   | migrate: applied 0002_add_widget_color.sql`
-	// applyFreshOnlyOutput lacks the upgrade run, so it must not pass MIG-004.
-	applyFreshOnlyOutput = `[CI/Migration apply (fresh and upgrade)]   | migrate: applied 0001_create_widgets.sql
-[CI/Migration apply (fresh and upgrade)]   | migrate: applied 0002_add_widget_color.sql`
-	applyBrokenOutput = `[CI/Migration apply (broken migration)]   | migrate: applied 0001_create_widgets.sql
-[CI/Migration apply (broken migration)]   | migrate: apply 0002_add_widget_color.sql: ERROR: syntax error at or near "DEFALT" (SQLSTATE 42601)`
+[CI/Migration apply (fresh and upgrade)]   | migrate: applied 0002_add_widget_color.sql
+[CI/Migration apply (fresh and upgrade)]   | migrations:apply: upgrade from v0.1.0 passed in 430ms
+[CI/Migration apply (fresh and upgrade)]   | migrations:apply: dropped scratch database(s) magex_migrate_fresh, magex_migrate_upgrade`
+	// applyFreshOnlyOutput skipped the upgrade phase (no release tag), so it must not pass MIG-004.
+	applyFreshOnlyOutput = `[CI/Migration apply (fresh and upgrade)]   | migrations:apply: === fresh: every migration on an empty database (magex_migrate_fresh) ===
+[CI/Migration apply (fresh and upgrade)]   | migrate: applied 0001_create_widgets.sql
+[CI/Migration apply (fresh and upgrade)]   | migrate: applied 0002_add_widget_color.sql
+[CI/Migration apply (fresh and upgrade)]   | migrations:apply: fresh passed in 5.925s
+[CI/Migration apply (fresh and upgrade)]   ❓  ::notice::migrations:apply: no release tag found; skipping upgrade check (no vX.Y.Z tag is reachable from HEAD; set MAGE_X_MIGRATE_BASE_REF to choose a starting point)
+[CI/Migration apply (fresh and upgrade)]   | migrations:apply: dropped scratch database(s) magex_migrate_fresh`
+	applyBrokenOutput = `[CI/Migration apply (broken migration)]   | migrations:apply: === fresh: every migration on an empty database (magex_migrate_fresh) ===
+[CI/Migration apply (broken migration)]   | migrate: applied 0001_create_widgets.sql
+[CI/Migration apply (broken migration)]   | migrate: apply 0002_add_widget_color.sql: ERROR: syntax error at or near "DEFALT" (SQLSTATE 42601)
+[CI/Migration apply (broken migration)]   | migrations:apply: fresh failed after 444ms while running MAGE_X_MIGRATE_COMMAND
+[CI/Migration apply (broken migration)]   | migrations:apply: Phase    Result    Duration
+[CI/Migration apply (broken migration)]   | migrations:apply: fresh    failed    444ms
+[CI/Migration apply (broken migration)]   | migrations:apply: upgrade  not run   -
+[CI/Migration apply (broken migration)]   | migrations:apply: dropped scratch database(s) magex_migrate_fresh
+[CI/Migration apply (broken migration)]   | ❌ Error: migrations:apply: migration check failed: fresh failed while running MAGE_X_MIGRATE_COMMAND: MAGE_X_MIGRATE_COMMAND command "go" failed: command failed [go run ./cmd/migrate]: exit status 1`
 	// applyUnreachableOutput is a failure for another reason, which must not pass MIG-005.
-	applyUnreachableOutput = `[CI/Migration apply (broken migration)]   | migrate: connect: failed to connect to host=127.0.0.1: dial error (connection refused)`
+	applyUnreachableOutput = `[CI/Migration apply (broken migration)]   | ❌ Error: migrations:apply: PostgreSQL is not accepting connections on 127.0.0.1:55434`
 )
 
 // TestRegisterAll_ContractScenarios verifies the MIG-* scenarios are registered
@@ -96,8 +130,9 @@ func TestRegisterAll_ContractScenarios(t *testing.T) {
 }
 
 // TestContractScenarios_Validate checks each MIG-* scenario accepts its own job's
-// output and rejects output that only looks like it (the wrong rule set, the
-// unsafe migration linted in changed-only mode, no upgrade run, or a failure for
+// output and rejects output that only looks like it (a lint that failed for
+// another reason, findings on the safe migration, the shipped migration linted or
+// squawk skipped in changed-only mode, a skipped upgrade run, or a failure for
 // another reason).
 func TestContractScenarios_Validate(t *testing.T) {
 	t.Parallel()
@@ -118,10 +153,11 @@ func TestContractScenarios_Validate(t *testing.T) {
 		{name: "MIG-002 passes when the safe migration is clean", id: "MIG-002", exitCode: 0, output: lintSafeOutput, want: reporter.ResultPass},
 		{name: "MIG-002 fails when a rule is reported", id: "MIG-002", exitCode: 0, output: lintSafeOutput + "\n" + lintUnsafeOutput, want: reporter.ResultFail},
 		{name: "MIG-003 passes when only the new migration is linted", id: "MIG-003", exitCode: 0, output: lintChangedOnlyOutput, want: reporter.ResultPass},
-		{name: "MIG-003 fails when the shipped migration is linted too", id: "MIG-003", exitCode: 0, output: lintAllFilesOutput, want: reporter.ResultFail},
-		{name: "MIG-004 passes when both runs applied the migrations", id: "MIG-004", exitCode: 0, output: applyFreshAndUpgradeOutput, want: reporter.ResultPass},
-		{name: "MIG-004 fails without the upgrade run", id: "MIG-004", exitCode: 0, output: applyFreshOnlyOutput, want: reporter.ResultFail},
-		{name: "MIG-005 passes when the syntax error fails the check", id: "MIG-005", exitCode: 1, output: applyBrokenOutput, want: reporter.ResultPass},
+		{name: "MIG-003 fails when every migration is linted", id: "MIG-003", exitCode: 1, output: lintNoBaseOutput, want: reporter.ResultFail},
+		{name: "MIG-003 fails when squawk was skipped", id: "MIG-003", exitCode: 0, output: lintSkippedOutput, want: reporter.ResultFail},
+		{name: "MIG-004 passes when both phases applied the migrations", id: "MIG-004", exitCode: 0, output: applyFreshAndUpgradeOutput, want: reporter.ResultPass},
+		{name: "MIG-004 fails without the upgrade phase", id: "MIG-004", exitCode: 0, output: applyFreshOnlyOutput, want: reporter.ResultFail},
+		{name: "MIG-005 passes when the syntax error fails the fresh phase", id: "MIG-005", exitCode: 1, output: applyBrokenOutput, want: reporter.ResultPass},
 		{name: "MIG-005 fails when the check failed for another reason", id: "MIG-005", exitCode: 1, output: applyUnreachableOutput, want: reporter.ResultFail},
 	}
 
