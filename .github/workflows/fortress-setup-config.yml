@@ -211,6 +211,9 @@ on:
       openapi-lint-enabled:
         description: "Whether the OpenAPI lint (vacuum) is enabled"
         value: ${{ jobs.setup-config.outputs.openapi-lint-enabled }}
+      generated-code-enabled:
+        description: "Whether the generated-code drift check is enabled"
+        value: ${{ jobs.setup-config.outputs.generated-code-enabled }}
       is-fork-pr:
         description: "Whether this is a fork PR (true/false)"
         value: ${{ jobs.setup-config.outputs.is-fork-pr }}
@@ -316,6 +319,7 @@ jobs:
       migration-apply-enabled: ${{ steps.contract-checks-config.outputs.migration-apply-enabled }}
       openapi-breaking-enabled: ${{ steps.contract-checks-config.outputs.openapi-breaking-enabled }}
       openapi-lint-enabled: ${{ steps.contract-checks-config.outputs.openapi-lint-enabled }}
+      generated-code-enabled: ${{ steps.contract-checks-config.outputs.generated-code-enabled }}
       is-fork-pr: ${{ steps.fork-detection.outputs.is-fork-pr }}
       fork-security-mode: ${{ steps.fork-detection.outputs.fork-security-mode }}
       completion-report-enabled: ${{ steps.config.outputs.completion-report-enabled }}
@@ -888,12 +892,14 @@ jobs:
           MIGRATION_APPLY="${ENABLE_MIGRATION_APPLY_CHECK:-false}"
           OPENAPI_BREAKING="${ENABLE_OPENAPI_BREAKING_CHECK:-false}"
           OPENAPI_LINT="${ENABLE_OPENAPI_LINT:-false}"
+          GENERATED_CODE="${ENABLE_GENERATED_CODE_CHECK:-false}"
 
           for pair in \
             "ENABLE_MIGRATION_LINT=$MIGRATION_LINT" \
             "ENABLE_MIGRATION_APPLY_CHECK=$MIGRATION_APPLY" \
             "ENABLE_OPENAPI_BREAKING_CHECK=$OPENAPI_BREAKING" \
-            "ENABLE_OPENAPI_LINT=$OPENAPI_LINT"; do
+            "ENABLE_OPENAPI_LINT=$OPENAPI_LINT" \
+            "ENABLE_GENERATED_CODE_CHECK=$GENERATED_CODE"; do
             if [[ "${pair#*=}" != "true" && "${pair#*=}" != "false" ]]; then
               fail "${pair%%=*} must be true or false (got: ${pair#*=})"
             fi
@@ -901,7 +907,8 @@ jobs:
 
           CONTRACT_CHECKS=false
           if [[ "$MIGRATION_LINT" == "true" || "$MIGRATION_APPLY" == "true" ||
-            "$OPENAPI_BREAKING" == "true" || "$OPENAPI_LINT" == "true" ]]; then
+            "$OPENAPI_BREAKING" == "true" || "$OPENAPI_LINT" == "true" ||
+            "$GENERATED_CODE" == "true" ]]; then
             CONTRACT_CHECKS=true
           fi
 
@@ -914,7 +921,7 @@ jobs:
           if [[ "$CONTRACT_CHECKS" == "true" && "${MAGE_X_USE_LOCAL:-false}" != "true" && "$MAGEX_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             OLDEST=$(printf '%s\n%s\n' "${MIN_MAGEX_VERSION#v}" "${MAGEX_VERSION#v}" | sort -V | head -n 1)
             if [[ "$OLDEST" != "${MIN_MAGEX_VERSION#v}" ]]; then
-              fail "The contract checks need MAGE-X $MIN_MAGEX_VERSION or newer (magex migrations:*, openapi:*); MAGE_X_VERSION is $MAGEX_VERSION"
+              fail "The contract checks need MAGE-X $MIN_MAGEX_VERSION or newer (magex migrations:*, openapi:*, generate:check); MAGE_X_VERSION is $MAGEX_VERSION"
             fi
           fi
 
@@ -938,6 +945,7 @@ jobs:
             echo "migration-apply-enabled=$MIGRATION_APPLY"
             echo "openapi-breaking-enabled=$OPENAPI_BREAKING"
             echo "openapi-lint-enabled=$OPENAPI_LINT"
+            echo "generated-code-enabled=$GENERATED_CODE"
           } >> "$GITHUB_OUTPUT"
 
           echo "📋 Contract checks:"
@@ -945,6 +953,7 @@ jobs:
           echo "   • Migration apply check (ENABLE_MIGRATION_APPLY_CHECK): $MIGRATION_APPLY"
           echo "   • OpenAPI breaking-change check (ENABLE_OPENAPI_BREAKING_CHECK): $OPENAPI_BREAKING"
           echo "   • OpenAPI lint (ENABLE_OPENAPI_LINT): $OPENAPI_LINT"
+          echo "   • Generated code check (ENABLE_GENERATED_CODE_CHECK): $GENERATED_CODE"
           if [[ "$CONTRACT_CHECKS" == "true" ]]; then
             echo "✅ The contract-checks job will run"
           else
@@ -1083,6 +1092,7 @@ jobs:
           MIGRATION_APPLY_ENABLED: ${{ steps.contract-checks-config.outputs.migration-apply-enabled }}
           OPENAPI_BREAKING_ENABLED: ${{ steps.contract-checks-config.outputs.openapi-breaking-enabled }}
           OPENAPI_LINT_ENABLED: ${{ steps.contract-checks-config.outputs.openapi-lint-enabled }}
+          GENERATED_CODE_ENABLED: ${{ steps.contract-checks-config.outputs.generated-code-enabled }}
         run: |
           MATRIX_JSON='${{ steps.matrix.outputs.matrix }}'
           MATRIX_COUNT=$(echo "$MATRIX_JSON" | jq '.include | length')
@@ -1146,6 +1156,11 @@ jobs:
             echo "| **OpenAPI Lint** | ✅ | vacuum, contract checks job |" >> $GITHUB_STEP_SUMMARY
           else
             echo "| **OpenAPI Lint** | ❌ | Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          if [[ "$GENERATED_CODE_ENABLED" == "true" ]]; then
+            echo "| **Generated Code Check** | ✅ | magex generate:check, contract checks job |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **Generated Code Check** | ❌ | Skipped |" >> $GITHUB_STEP_SUMMARY
           fi
           # Go docs are published by the release job, so ENABLE_RELEASE=false skips them too
           if [[ "${{ env.ENABLE_GODOCS_PUBLISHING }}" != "true" ]]; then

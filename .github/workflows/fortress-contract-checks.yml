@@ -2,9 +2,10 @@
 #  Contract Checks (Reusable Workflow) (GoFortress)
 #
 #  Purpose: Run the opt-in checks that guard a repository's contracts with the
-#  outside world: its database migrations and its OpenAPI specs. Each check is a
-#  MAGE-X built-in that writes its own GitHub annotations and step summary, so a job
-#  here only prepares the runner and calls magex targets.
+#  outside world: its database migrations, its OpenAPI specs, and its committed
+#  generated code. Each check is a MAGE-X built-in that writes its own GitHub
+#  annotations and step summary, so a job here only prepares the runner and calls
+#  magex targets.
 #
 #  Jobs (each gated on its own switches from .github/env/, all off by default):
 #    - migrations-lint  (ENABLE_MIGRATION_LINT):        magex migrations:lint
@@ -13,6 +14,7 @@
 #    - openapi          (ENABLE_OPENAPI_BREAKING_CHECK and/or ENABLE_OPENAPI_LINT):
 #                       magex openapi:breaking, then magex openapi:changelog (breaking
 #                       check), then magex openapi:lint (lint)
+#    - generated-code   (ENABLE_GENERATED_CODE_CHECK):  magex generate:check
 #
 #  Every job follows the same shape: checkout with full history and tags, parse the
 #  env JSON, set up Go and MAGE-X, restore the job's pinned MAGE-X tools
@@ -71,6 +73,11 @@ on:
         default: "false"
       openapi-lint-enabled:
         description: "Whether the OpenAPI lint (vacuum) runs"
+        required: false
+        type: string
+        default: "false"
+      generated-code-enabled:
+        description: "Whether the generated-code drift check (magex generate:check) runs"
         required: false
         type: string
         default: "false"
@@ -397,3 +404,85 @@ jobs:
       - name: 🔍 Lint OpenAPI specs (vacuum)
         if: ${{ !cancelled() && inputs.openapi-lint-enabled == 'true' && steps.magex-tools.outcome == 'success' }}
         run: magex openapi:lint
+
+  # ----------------------------------------------------------------------------------
+  # Generated Code Check (go generate drift)
+  #
+  # Runs MAGE_X_GENERATE_COMMAND (default "magex generate": go generate in every
+  # module) on the fresh checkout and fails when it changes, adds, or deletes any file,
+  # so generated code that was not regenerated and committed with its inputs is caught
+  # before merge. magex refuses to start on a dirty tree, and no earlier step writes
+  # into the workspace: setup-go-with-cache, setup-magex, and cache-magex-tools write
+  # only under $HOME, the runner tool cache, and temporary directories.
+  #
+  # Generators pinned as go.mod tool directives need no install step. Those listed in
+  # MAGE_X_GENERATE_TOOLS (exact module@vX.Y.Z) are go-installed by magex into its
+  # gotools cache, restored here only when the list is set (an empty tool cache would
+  # only produce a save warning). The key covers the list, MAGE_X_VERSION, and
+  # GO_PRIMARY_VERSION, because go install builds the tools with the job's Go. The full
+  # history is checked out like the other checks, so generators that read git metadata
+  # (tags, git describe) see what a developer's clone has.
+  # ----------------------------------------------------------------------------------
+  generated-code:
+    name: 🧬 Generated Code Check
+    if: inputs.generated-code-enabled == 'true'
+    runs-on: ${{ inputs.primary-runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      # --------------------------------------------------------------------
+      # Checkout with full history (git metadata matches a developer's clone)
+      # --------------------------------------------------------------------
+      - name: 📥 Checkout code (full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # --------------------------------------------------------------------
+      # Parse environment variables
+      # --------------------------------------------------------------------
+      - name: 🔧 Parse environment variables
+        uses: ./.github/actions/parse-env
+        with:
+          env-json: ${{ inputs.env-json }}
+
+      # --------------------------------------------------------------------
+      # Setup Go (go generate and go install run with it) and MAGE-X
+      # --------------------------------------------------------------------
+      - name: 🏗️ Setup Go with Cache
+        uses: ./.github/actions/setup-go-with-cache
+        with:
+          go-version: ${{ inputs.go-primary-version }}
+          matrix-os: ${{ inputs.primary-runner }}
+          go-primary-version: ${{ inputs.go-primary-version }}
+          go-secondary-version: ${{ inputs.go-primary-version }}
+          go-sum-file: ${{ inputs.go-sum-file }}
+          enable-multi-module: ${{ env.ENABLE_MULTI_MODULE_TESTING }}
+
+      - name: 🔧 Setup MAGE-X
+        uses: ./.github/actions/setup-magex
+        with:
+          magex-version: ${{ env.MAGE_X_VERSION }}
+          runner-os: ${{ inputs.primary-runner }}
+          use-local: ${{ env.MAGE_X_USE_LOCAL }}
+
+      # --------------------------------------------------------------------
+      # Restore the MAGE_X_GENERATE_TOOLS binaries (only when tools are listed)
+      # --------------------------------------------------------------------
+      - name: 💾 Cache MAGE-X tools (generators)
+        if: env.MAGE_X_GENERATE_TOOLS != ''
+        uses: ./.github/actions/cache-magex-tools
+        with:
+          cache-name: generated-code
+          pin-vars: |
+            MAGE_X_GENERATE_TOOLS
+            GO_PRIMARY_VERSION
+
+      # --------------------------------------------------------------------
+      # Regenerate and fail on any change (annotations, diff, and step
+      # summary come from magex)
+      # --------------------------------------------------------------------
+      - name: 🧬 Check generated code (magex generate:check)
+        run: magex generate:check

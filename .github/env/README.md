@@ -13,6 +13,7 @@ Configuration is split into domain-specific files loaded in numeric order. Later
 │
 ├── 00-core.env           # Go versions, runners, feature flags, timeouts
 ├── 10-coverage.env       # go-coverage settings
+├── 10-generate.env       # Generated-code drift check (opt-in)
 ├── 10-mage-x.env         # MAGE-X build system configuration
 ├── 10-migrations.env     # Migration lint (squawk) and apply checks (opt-in)
 ├── 10-openapi.env        # OpenAPI breaking check (oasdiff) and lint (vacuum) (opt-in)
