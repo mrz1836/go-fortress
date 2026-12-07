@@ -244,8 +244,8 @@ Test your CI pipelines before pushing. Guardian provides a Go-native framework f
       <td>Run GitHub Actions locally via <code>nektos/act</code></td>
     </tr>
     <tr>
-      <td><strong>📋 43 Scenarios</strong></td>
-      <td>Pre-built test cases for quality, security, fork safety, supply chain, service containers, and migration checks</td>
+      <td><strong>📋 50 Scenarios</strong></td>
+      <td>Pre-built test cases for quality, security, fork safety, supply chain, service containers, and migration and OpenAPI checks</td>
     </tr>
     <tr>
       <td><strong>🔒 Policy Engine</strong></td>
@@ -258,7 +258,7 @@ Test your CI pipelines before pushing. Guardian provides a Go-native framework f
 ```bash
 magex ci:static    # Static validation (no Docker required)
 magex ci:test      # Quick test with fast scenarios
-magex ci:verify    # Full 43-scenario verification
+magex ci:verify    # Full 50-scenario verification
 ```
 
 See **[guardian/README.md](guardian/README.md)** for complete documentation.
@@ -401,7 +401,8 @@ fortress.yml (Main Orchestrator)
 │
 ├── contract-checks ──────────────► fortress-contract-checks.yml
 │   ├── migrations-lint             • squawk migration lint (opt-in)
-│   └── migrations-apply            • Fresh, upgrade, schema check (opt-in)
+│   ├── migrations-apply            • Fresh, upgrade, schema check (opt-in)
+│   └── openapi                     • oasdiff breaking check + changelog, vacuum lint (opt-in)
 │
 ├── status-check ─────────────────► Final validation (always runs)
 │
@@ -553,7 +554,7 @@ GoFortress automatically detects fork PRs and routes jobs safely:
 - `setup`, `warm-cache` — Infrastructure setup
 - `code-quality`, `pre-commit` — Linting and formatting
 - `benchmarks` — Performance testing
-- `contract-checks` — Migration lint and apply checks (opt-in; no secrets at all)
+- `contract-checks` — Migration lint and apply checks, OpenAPI breaking check and lint (opt-in; no secrets at all)
 
 **Fork-Unsafe Jobs** (skipped on forks):
 - `security` — Requires `OSSI_TOKEN`, `GITLEAKS_LICENSE`
@@ -724,6 +725,26 @@ MAGE_X_MIGRATE_COMMAND="go run ./cmd/migrate"     # Required by the apply check
 - **Migration apply check** starts a PostgreSQL service from the `20-postgres.env` settings (no need for `ENABLE_POSTGRES_SERVICE`) and runs `MAGE_X_MIGRATE_COMMAND`, which gets the scratch database URL in `DATABASE_URL`, in three phases: on a fresh database; as an upgrade from the latest release tag below `HEAD` (`MAGE_X_MIGRATE_BASE_REF` overrides the starting point); and a `pg_dump --schema-only` comparison of the two databases (`MAGE_X_MIGRATE_SCHEMA_COMPARE`), which catches edits to migrations that were already released. Each scratch database must gain at least one table. It needs a Linux `PRIMARY_RUNNER`. To pass the URL as an argument, single-quote the setting so it expands when the command runs, not when the env files load: `MAGE_X_MIGRATE_COMMAND='migrate -path db/migrations -database ${DATABASE_URL} up'`.
 
 The job takes no secrets and has read-only access, so it also runs on fork pull requests. With both switches off it is skipped and the rest of the pipeline is unchanged; when it runs, a failure blocks the `🎯 All Tests Passed` check.
+
+</details>
+
+<details>
+<summary><strong><code>Contract Checks (OpenAPI)</code></strong></summary>
+<br/>
+
+Optional checks for OpenAPI specs, run by the `openapi` job of the same `contract-checks` workflow (off by default; requires MAGE-X v1.32.0+):
+
+```bash
+# In .github/env/90-project.env (defaults live in .github/env/10-openapi.env)
+ENABLE_OPENAPI_BREAKING_CHECK=true                             # magex openapi:breaking, then openapi:changelog (oasdiff)
+ENABLE_OPENAPI_LINT=true                                       # magex openapi:lint (vacuum)
+MAGE_X_OPENAPI_SPECS=api/**/*.yaml,api/**/*.yml,api/**/*.json  # Comma-separated globs
+```
+
+- **Breaking-change check** compares every spec with the pull request base (`MAGE_X_OPENAPI_BASE=last-tag` compares with the latest release tag instead) using [oasdiff](https://github.com/oasdiff/oasdiff) and fails on breaking changes, such as a removed required response property or a changed property type. A breaking change passes, as a warning annotation that names the rule, when the base `info.version` is below 1.0.0, when `info.version` gains a major version, when its path family gains a higher `/vN` version, or when `.oasdiff-ignore` lists it (each rule has its own `MAGE_X_OPENAPI_ALLOW_BREAKING_*` or `MAGE_X_OPENAPI_IGNORE_FILE` setting). The oasdiff changelog then goes to the job summary, also when the check failed. The job checks out the full history, since a pull request run fails when the base is missing; oasdiff runs in a worktree of the base, so only the base's `.oasdiff.*` configuration applies.
+- **Lint** runs [vacuum](https://github.com/daveshanley/vacuum) with the repository's `.vacuum.yaml` or `.spectral.yaml` ruleset, or vacuum's recommended rules, and fails on findings at or above `MAGE_X_OPENAPI_LINT_FAIL_SEVERITY` (`error` by default).
+
+MAGE-X installs both tools with `go install` at the pinned `MAGE_X_OASDIFF_VERSION` and `MAGE_X_VACUUM_VERSION`, and the job caches them. Like the migration checks, the job takes no secrets, runs on fork pull requests, is skipped while both switches are off, and blocks the `🎯 All Tests Passed` check when it fails.
 
 </details>
 

@@ -1,0 +1,292 @@
+# ------------------------------------------------------------------------------------
+#  Guardian Fixture: openapi-contract
+#
+#  Purpose: Exercise the OpenAPI checks that the GoFortress contract-checks workflow
+#  runs: `magex openapi:breaking` (oasdiff, with its allow rules) and
+#  `magex openapi:changelog` when ENABLE_OPENAPI_BREAKING_CHECK=true, and
+#  `magex openapi:lint` (vacuum) when ENABLE_OPENAPI_LINT=true.
+#
+#  Each job builds a throwaway git repository at run time with build-repo.sh: a base
+#  commit with one spec as api/openapi.yaml, then a commit that changes it.
+#  MAGE_X_BASE_REF points at the base commit, so the check compares exactly those two.
+#
+#  Jobs (every allow rule is on, as in 10-openapi.env):
+#    - breaking       (OAS-001): 1.4.0 -> 1.5.0 removes a required response property and
+#                                changes a property's type; no rule allows it, so the
+#                                check fails. The changelog still runs afterwards.
+#    - breaking-major (OAS-002): the same change released as 2.0.0; allowed by the major
+#                                version bump.
+#    - pre-v1         (OAS-003): the same change on 0.3.0 -> 0.4.0; allowed by pre-v1.
+#    - path-version   (OAS-004): /v1/users/{id} is replaced by /v2/users/{id}; allowed by
+#                                the path version bump.
+#    - ignore-file    (OAS-005): the OAS-001 change with both entries in .oasdiff-ignore;
+#                                allowed by the ignore file.
+#    - additive       (OAS-006): a new optional property and a new endpoint; no breaking
+#                                change.
+#    - lint-bad       (OAS-007): the info section has no description; vacuum's
+#                                info-description rule fails the lint.
+#
+#  The specs live in specs/ and the ignore file in extras/; the jobs pick them by name.
+#
+#  Maintainer: @mrz1836
+# ------------------------------------------------------------------------------------
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # MAGE-X ref installed by every job: the openapi commands ship in mage-x v1.32.0. This
+  # is the only line to change to test the fixture against another mage-x release or commit.
+  MAGEX_REF: v1.32.0
+
+jobs:
+  breaking:
+    name: OpenAPI breaking (not allowed)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The generated repository has no .github/env files, so magex reads its settings here
+    # (the 10-openapi.env defaults)
+    env:
+      MAGE_X_OPENAPI_SPECS: api/**/*.yaml,api/**/*.yml,api/**/*.json
+      MAGE_X_OPENAPI_BASE: pr-base
+      MAGE_X_OPENAPI_ALLOW_BREAKING_PRE_V1: "true"
+      MAGE_X_OPENAPI_ALLOW_BREAKING_ON_MAJOR: "true"
+      MAGE_X_OPENAPI_ALLOW_BREAKING_ON_PATH_VERSION: "true"
+      MAGE_X_OASDIFF_VERSION: v1.42.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      - name: Build repository (1.4.0, then a breaking 1.5.0)
+        run: bash build-repo.sh users-v1 users-v1-breaking
+
+      - name: Check breaking changes
+        id: breaking
+        run: |
+          cd "$REPO_DIR"
+          magex openapi:breaking
+
+      # Same condition as the contract-checks openapi job: the changelog runs whenever the
+      # breaking check ran, including after it failed
+      - name: Write the changelog
+        if: ${{ !cancelled() && (steps.breaking.outcome == 'success' || steps.breaking.outcome == 'failure') }}
+        run: |
+          cd "$REPO_DIR"
+          magex openapi:changelog
+
+  breaking-major:
+    name: OpenAPI breaking (major version bump)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MAGE_X_OPENAPI_SPECS: api/**/*.yaml,api/**/*.yml,api/**/*.json
+      MAGE_X_OPENAPI_BASE: pr-base
+      MAGE_X_OPENAPI_ALLOW_BREAKING_PRE_V1: "true"
+      MAGE_X_OPENAPI_ALLOW_BREAKING_ON_MAJOR: "true"
+      MAGE_X_OPENAPI_ALLOW_BREAKING_ON_PATH_VERSION: "true"
+      MAGE_X_OASDIFF_VERSION: v1.42.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      - name: Build repository (1.4.0, then the breaking change as 2.0.0)
+        run: bash build-repo.sh users-v1 users-v2-breaking
+
+      - name: Check breaking changes
+        run: |
+          cd "$REPO_DIR"
+          magex openapi:breaking
+
+  pre-v1:
+    name: OpenAPI breaking (pre-v1 base)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MAGE_X_OPENAPI_SPECS: api/**/*.yaml,api/**/*.yml,api/**/*.json
+      MAGE_X_OPENAPI_BASE: pr-base
+      MAGE_X_OPENAPI_ALLOW_BREAKING_PRE_V1: "true"
+      MAGE_X_OPENAPI_ALLOW_BREAKING_ON_MAJOR: "true"
+      MAGE_X_OPENAPI_ALLOW_BREAKING_ON_PATH_VERSION: "true"
+      MAGE_X_OASDIFF_VERSION: v1.42.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      - name: Build repository (0.3.0, then the breaking change as 0.4.0)
+        run: bash build-repo.sh users-v0 users-v0-breaking
+
+      - name: Check breaking changes
+        run: |
+          cd "$REPO_DIR"
+          magex openapi:breaking
+
+  path-version:
+    name: OpenAPI breaking (path version bump)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MAGE_X_OPENAPI_SPECS: api/**/*.yaml,api/**/*.yml,api/**/*.json
+      MAGE_X_OPENAPI_BASE: pr-base
+      MAGE_X_OPENAPI_ALLOW_BREAKING_PRE_V1: "true"
+      MAGE_X_OPENAPI_ALLOW_BREAKING_ON_MAJOR: "true"
+      MAGE_X_OPENAPI_ALLOW_BREAKING_ON_PATH_VERSION: "true"
+      MAGE_X_OASDIFF_VERSION: v1.42.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      - name: Build repository (1.4.0 on /v1, then 1.5.0 on /v2)
+        run: bash build-repo.sh users-v1 users-v1-path-v2
+
+      - name: Check breaking changes
+        run: |
+          cd "$REPO_DIR"
+          magex openapi:breaking
+
+  ignore-file:
+    name: OpenAPI breaking (ignore file)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MAGE_X_OPENAPI_SPECS: api/**/*.yaml,api/**/*.yml,api/**/*.json
+      MAGE_X_OPENAPI_BASE: pr-base
+      MAGE_X_OPENAPI_ALLOW_BREAKING_PRE_V1: "true"
+      MAGE_X_OPENAPI_ALLOW_BREAKING_ON_MAJOR: "true"
+      MAGE_X_OPENAPI_ALLOW_BREAKING_ON_PATH_VERSION: "true"
+      # Empty = .oasdiff-ignore at the repository root, which the change commit adds
+      MAGE_X_OPENAPI_IGNORE_FILE: ""
+      MAGE_X_OASDIFF_VERSION: v1.42.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      - name: Build repository (1.4.0, then a breaking 1.5.0 and .oasdiff-ignore)
+        run: bash build-repo.sh users-v1 users-v1-breaking .oasdiff-ignore
+
+      - name: Check breaking changes
+        run: |
+          cd "$REPO_DIR"
+          magex openapi:breaking
+
+  additive:
+    name: OpenAPI breaking (additive change)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MAGE_X_OPENAPI_SPECS: api/**/*.yaml,api/**/*.yml,api/**/*.json
+      MAGE_X_OPENAPI_BASE: pr-base
+      MAGE_X_OPENAPI_ALLOW_BREAKING_PRE_V1: "true"
+      MAGE_X_OPENAPI_ALLOW_BREAKING_ON_MAJOR: "true"
+      MAGE_X_OPENAPI_ALLOW_BREAKING_ON_PATH_VERSION: "true"
+      MAGE_X_OASDIFF_VERSION: v1.42.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      - name: Build repository (1.4.0, then 1.5.0 with additions only)
+        run: bash build-repo.sh users-v1 users-v1-additive
+
+      - name: Check breaking changes
+        run: |
+          cd "$REPO_DIR"
+          magex openapi:breaking
+
+  lint-bad:
+    name: OpenAPI lint (missing info description)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MAGE_X_OPENAPI_SPECS: api/**/*.yaml,api/**/*.yml,api/**/*.json
+      # Empty = vacuum's recommended rules (the repository has no .vacuum.yaml or .spectral.yaml)
+      MAGE_X_OPENAPI_LINT_RULESET: ""
+      MAGE_X_OPENAPI_LINT_FAIL_SEVERITY: error
+      MAGE_X_VACUUM_VERSION: v0.43.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install MAGE-X
+        run: go install "github.com/mrz1836/mage-x/cmd/magex@${MAGEX_REF}"
+
+      - name: Build repository (1.4.0, then 1.5.0 without an info description)
+        run: bash build-repo.sh users-v1 users-v1-lint-bad
+
+      - name: Lint the spec
+        run: |
+          cd "$REPO_DIR"
+          magex openapi:lint

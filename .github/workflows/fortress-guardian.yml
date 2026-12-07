@@ -475,6 +475,7 @@ jobs:
                   CACHE-*) CATEGORY="Config" ;;
                   PG-*) CATEGORY="Services" ;;
                   MIG-*) CATEGORY="Tooling" ;;
+                  OAS-*) CATEGORY="Tooling" ;;
                 esac
 
                 # Format duration (convert milliseconds to human-readable format)

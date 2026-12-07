@@ -2,19 +2,22 @@
 #  Contract Checks (Reusable Workflow) (GoFortress)
 #
 #  Purpose: Run the opt-in checks that guard a repository's contracts with the
-#  outside world, starting with its database migrations. Each check is a MAGE-X
-#  built-in that writes its own GitHub annotations and step summary, so a job here
-#  only prepares the runner and calls one magex target.
+#  outside world: its database migrations and its OpenAPI specs. Each check is a
+#  MAGE-X built-in that writes its own GitHub annotations and step summary, so a job
+#  here only prepares the runner and calls magex targets.
 #
-#  Jobs (each gated on its own switch from .github/env/, all off by default):
+#  Jobs (each gated on its own switches from .github/env/, all off by default):
 #    - migrations-lint  (ENABLE_MIGRATION_LINT):        magex migrations:lint
 #    - migrations-apply (ENABLE_MIGRATION_APPLY_CHECK): magex postgres:setup, then
 #                                                       magex migrations:apply
+#    - openapi          (ENABLE_OPENAPI_BREAKING_CHECK and/or ENABLE_OPENAPI_LINT):
+#                       magex openapi:breaking, then magex openapi:changelog (breaking
+#                       check), then magex openapi:lint (lint)
 #
 #  Every job follows the same shape: checkout with full history and tags, parse the
 #  env JSON, set up Go and MAGE-X, restore the job's pinned MAGE-X tools
-#  (./.github/actions/cache-magex-tools, when the target installs any), then run the
-#  target from the repository root, where magex loads .github/env/*.env itself. To
+#  (./.github/actions/cache-magex-tools, when the targets install any), then run the
+#  targets from the repository root, where magex loads .github/env/*.env itself. To
 #  add a check: add its switch to setup-config's "Configure Contract Checks" step
 #  (which also sets contract-checks-enabled), add an input here and a job of that
 #  shape gated on it, and pass the switch from the contract-checks job in fortress.yml.
@@ -58,6 +61,16 @@ on:
         default: "false"
       migration-apply-enabled:
         description: "Whether the migration apply check (fresh, upgrade, schema comparison) runs"
+        required: false
+        type: string
+        default: "false"
+      openapi-breaking-enabled:
+        description: "Whether the OpenAPI breaking-change check (oasdiff) and changelog run"
+        required: false
+        type: string
+        default: "false"
+      openapi-lint-enabled:
+        description: "Whether the OpenAPI lint (vacuum) runs"
         required: false
         type: string
         default: "false"
@@ -281,3 +294,106 @@ jobs:
         env:
           MAGE_X_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: magex migrations:apply
+
+  # ----------------------------------------------------------------------------------
+  # OpenAPI Checks (oasdiff, vacuum)
+  #
+  # One job for both OpenAPI checks, so the history, Go, MAGE-X, and the tool cache
+  # are set up once. With the breaking-change check on, magex compares every spec
+  # matched by MAGE_X_OPENAPI_SPECS with the comparison base (MAGE_X_OPENAPI_BASE: the
+  # pull request base by default, so the checkout needs the full history) and fails
+  # on breaking changes that no allow rule covers; the changelog step then writes
+  # oasdiff's changelog to the job summary, also after a failed check. With the lint
+  # on, magex lints the specs with vacuum, also after a failed breaking check, so one
+  # run reports every problem. MAGE-X installs oasdiff and vacuum with go install at
+  # their pinned module versions.
+  # ----------------------------------------------------------------------------------
+  openapi:
+    name: 📜 OpenAPI Checks
+    if: inputs.openapi-breaking-enabled == 'true' || inputs.openapi-lint-enabled == 'true'
+    runs-on: ${{ inputs.primary-runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      # --------------------------------------------------------------------
+      # Checkout with full history: the comparison base (and, for
+      # MAGE_X_OPENAPI_BASE=last-tag, the release tags) must be present.
+      # In a pull_request or merge_group run, magex openapi:breaking fails
+      # when it cannot find the base, so a shallow checkout would fail here.
+      # --------------------------------------------------------------------
+      - name: 📥 Checkout code (full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # --------------------------------------------------------------------
+      # Parse environment variables
+      # --------------------------------------------------------------------
+      - name: 🔧 Parse environment variables
+        uses: ./.github/actions/parse-env
+        with:
+          env-json: ${{ inputs.env-json }}
+
+      # --------------------------------------------------------------------
+      # Setup Go (oasdiff and vacuum are installed with go install) and MAGE-X
+      # --------------------------------------------------------------------
+      - name: 🏗️ Setup Go with Cache
+        uses: ./.github/actions/setup-go-with-cache
+        with:
+          go-version: ${{ inputs.go-primary-version }}
+          matrix-os: ${{ inputs.primary-runner }}
+          go-primary-version: ${{ inputs.go-primary-version }}
+          go-secondary-version: ${{ inputs.go-primary-version }}
+          go-sum-file: ${{ inputs.go-sum-file }}
+          enable-multi-module: ${{ env.ENABLE_MULTI_MODULE_TESTING }}
+
+      - name: 🔧 Setup MAGE-X
+        uses: ./.github/actions/setup-magex
+        with:
+          magex-version: ${{ env.MAGE_X_VERSION }}
+          runner-os: ${{ inputs.primary-runner }}
+          use-local: ${{ env.MAGE_X_USE_LOCAL }}
+
+      # --------------------------------------------------------------------
+      # Restore oasdiff and vacuum (keyed on their versions). The switches are
+      # part of the key because they decide which tools the cache holds:
+      # enabling the other check later starts a new cache instead of
+      # restoring one without its tool (an exact match is never saved again).
+      # --------------------------------------------------------------------
+      - name: 💾 Cache MAGE-X tools (oasdiff, vacuum)
+        id: magex-tools
+        uses: ./.github/actions/cache-magex-tools
+        with:
+          cache-name: openapi
+          pin-vars: |
+            MAGE_X_OASDIFF_VERSION
+            MAGE_X_VACUUM_VERSION
+            ENABLE_OPENAPI_BREAKING_CHECK
+            ENABLE_OPENAPI_LINT
+
+      # --------------------------------------------------------------------
+      # Check for breaking changes against the comparison base (annotations
+      # and step summary come from magex)
+      # --------------------------------------------------------------------
+      - name: 📜 Check OpenAPI breaking changes (oasdiff)
+        id: openapi-breaking
+        if: inputs.openapi-breaking-enabled == 'true'
+        run: magex openapi:breaking
+
+      # --------------------------------------------------------------------
+      # Write the changelog to the step summary whenever the breaking check
+      # ran, including after it failed; it never fails on breaking changes
+      # --------------------------------------------------------------------
+      - name: 📰 Write OpenAPI changelog (oasdiff)
+        if: ${{ !cancelled() && (steps.openapi-breaking.outcome == 'success' || steps.openapi-breaking.outcome == 'failure') }}
+        run: magex openapi:changelog
+
+      # --------------------------------------------------------------------
+      # Lint the specs; runs after a failed breaking check too, but not when
+      # a setup step failed (the tool cache step then did not succeed)
+      # --------------------------------------------------------------------
+      - name: 🔍 Lint OpenAPI specs (vacuum)
+        if: ${{ !cancelled() && inputs.openapi-lint-enabled == 'true' && steps.magex-tools.outcome == 'success' }}
+        run: magex openapi:lint
