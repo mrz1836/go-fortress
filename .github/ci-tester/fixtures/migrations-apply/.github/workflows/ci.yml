@@ -53,13 +53,16 @@ jobs:
           POSTGRES_PASSWORD: test
           POSTGRES_INITDB_ARGS: ""
         # The label only exists so the container can be found under act (see below).
+        # Each job has its own label and host port: act does not remove a failed job's
+        # service container, and the broken job fails by design, so its container may
+        # still be running (and bound to its port) when this job runs.
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U test -d test"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 10
           --tmpfs /var/lib/postgresql
-          --label io.github.mrz1836.go-fortress.fixture=migrations-apply
+          --label io.github.mrz1836.go-fortress.fixture=migrations-apply-fresh-and-upgrade
         ports:
           # Non-default host port: avoids a PostgreSQL already listening on 5432 where
           # Guardian runs, and the pg-service fixture's 55432 when scenarios run in parallel.
@@ -100,7 +103,7 @@ jobs:
           if [ -z "$container_id" ]; then
             echo "job.services.postgres.id is empty; looking the container up by label"
             container_id=$(docker ps --quiet --no-trunc \
-              --filter "label=io.github.mrz1836.go-fortress.fixture=migrations-apply" \
+              --filter "label=io.github.mrz1836.go-fortress.fixture=migrations-apply-fresh-and-upgrade" \
               --filter "status=running")
           fi
           count=$(printf '%s\n' "$container_id" | grep -c . || true)
@@ -139,21 +142,23 @@ jobs:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test
           POSTGRES_INITDB_ARGS: ""
+        # Its own label and host port (see fresh-and-upgrade): this job fails by design,
+        # and act leaves a failed job's service container running.
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U test -d test"
           --health-interval 2s
           --health-timeout 5s
           --health-retries 10
           --tmpfs /var/lib/postgresql
-          --label io.github.mrz1836.go-fortress.fixture=migrations-apply
+          --label io.github.mrz1836.go-fortress.fixture=migrations-apply-broken
         ports:
-          - 55433:5432
+          - 55434:5432
     env:
       MAGE_X_POSTGRES_IMAGE: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
       MAGE_X_POSTGRES_DB: test
       MAGE_X_POSTGRES_USER: test
       MAGE_X_POSTGRES_PASSWORD: test
-      MAGE_X_POSTGRES_PORT: "55433"
+      MAGE_X_POSTGRES_PORT: "55434"
       MAGE_X_POSTGRES_URL_ENV: DATABASE_URL
       MAGE_X_POSTGRES_HEALTH_RETRIES: "10"
       MAGE_X_POSTGRES_HEALTH_INTERVAL: "2"
@@ -181,7 +186,7 @@ jobs:
           if [ -z "$container_id" ]; then
             echo "job.services.postgres.id is empty; looking the container up by label"
             container_id=$(docker ps --quiet --no-trunc \
-              --filter "label=io.github.mrz1836.go-fortress.fixture=migrations-apply" \
+              --filter "label=io.github.mrz1836.go-fortress.fixture=migrations-apply-broken" \
               --filter "status=running")
           fi
           count=$(printf '%s\n' "$container_id" | grep -c . || true)
