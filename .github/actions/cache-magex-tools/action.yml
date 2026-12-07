@@ -8,10 +8,12 @@
 #  Restore and save are two calls of this action (mode: restore, then mode: save at
 #  the end of the job), because a composite action has no post step. That lets a job
 #  save the tools it installed even when its check failed, so the next run does not
-#  install them again. Restoring a cache that a failed run saved is safe: MAGE-X
-#  verifies every cached tool before it runs it (the pinned SHA-256 for a prebuilt
-#  binary, `go version -m` for a go-installed tool) and reinstalls one that does not
-#  match.
+#  install them again. Restoring a cache that a failed run saved is safe: MAGE-X checks
+#  every cached tool before it runs it and reinstalls one that does not match. A
+#  prebuilt binary must match its pinned SHA-256; a go-installed tool must report the
+#  pinned package and version in its build info (`go version -m`), which catches a
+#  corrupted or mismatched restore but is not a signature (its integrity comes from
+#  the Go checksum database when it is installed).
 #
 #  The key covers the runner OS and architecture plus a hash of the effective pin
 #  values (the job's pin-vars plus MAGE_X_VERSION), read from the environment that

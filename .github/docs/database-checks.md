@@ -47,7 +47,8 @@ Add the switches you need to `.github/env/90-project.env`. Each feature is indep
 ENABLE_POSTGRES_SERVICE=true                    # PostgreSQL for the tests and benchmarks
 ENABLE_MIGRATION_LINT=true                      # squawk on the changed migrations
 ENABLE_MIGRATION_APPLY_CHECK=true               # fresh + upgrade apply runs and a schema comparison
-MAGE_X_MIGRATE_COMMAND="go run ./cmd/migrate"   # required by the apply check
+# Required by the apply check
+MAGE_X_MIGRATE_COMMAND="go run ./cmd/migrate"
 ENABLE_OPENAPI_BREAKING_CHECK=true              # oasdiff against the pull request base, plus the changelog
 ENABLE_OPENAPI_LINT=true                        # vacuum
 ENABLE_GENERATED_CODE_CHECK=true                # magex generate, then fail on any change
@@ -65,14 +66,17 @@ Override other settings in the same file rather than editing the four synced fil
 | Double quotes | `MAGE_X_MIGRATE_COMMAND="go run ./cmd/migrate"`                             | Values with spaces; bash and `magex` expand `$` references in them                  |
 | Single quotes | `MAGE_X_MIGRATE_COMMAND='migrate -path db/migrations -database ${DATABASE_URL} up'` | Values with a `$NAME` or `${NAME}` reference that the command resolves when it runs |
 
+Put comments on their own line. Never follow a quoted value with a `# comment`, so bash and the `magex` env loader always read the value the same way.
+
 **Setup validates the configuration** before any job starts. It fails when:
 
 - a switch is not `true` or `false`;
 - a feature is on with a MAGE-X release older than v1.32.0;
 - the apply check is on without `MAGE_X_MIGRATE_COMMAND`, or with a macOS or Windows `PRIMARY_RUNNER`;
-- a PostgreSQL setting is invalid: the image reference, database or user name, port, extension names, URL variable name, health check values, or a control character in any value.
+- a job starts PostgreSQL (`ENABLE_POSTGRES_SERVICE` or `ENABLE_MIGRATION_APPLY_CHECK` is on) and a PostgreSQL setting is invalid by the rules `magex` applies: the image reference, a database or user name (letters, digits, `_`, and `-`, at most 63 characters), the port, an extension name (at most 63 characters), a URL variable name that `magex` reserves (such as `PATH`, `GOFLAGS`, or `MAGE_X_*`), health retries (1-1000), a health interval or timeout (whole seconds or a Go duration, 1ms to 86400s), or a control character in any value;
+- the PostgreSQL service is on and its host port is also the one the test jobs publish for Redis (`REDIS_PORT`, or 9999 for the placeholder while Redis is off).
 
-It warns when `MAGE_X_POSTGRES_IMAGE` has no `@sha256:` digest, and when the PostgreSQL service is on while an env file defines the URL variable (see [Troubleshooting](#database_url-points-at-the-wrong-database)).
+When no job starts PostgreSQL, an invalid PostgreSQL setting only produces a warning, and setup uses the default in its place: `magex` reads these files locally too, so a repository that only uses `magex postgres:up` is not blocked. Setup also warns when `MAGE_X_POSTGRES_IMAGE` has no `@sha256:` digest, and when the PostgreSQL service is on while an env file defines the URL variable (see [Troubleshooting](#database_url-points-at-the-wrong-database)).
 
 <br>
 
@@ -80,7 +84,8 @@ It warns when `MAGE_X_POSTGRES_IMAGE` has no `@sha256:` digest, and when the Pos
 
 - The **PostgreSQL service** is part of the test-matrix (`test-go`) and benchmark (`benchmark-go`) jobs. The coverage and fuzz jobs do not get it.
 - The **contract checks** run in [`fortress-contract-checks.yml`](../workflows/fortress-contract-checks.yml), called by the `contract-checks` job (`🧾 Contract Checks`) of `fortress.yml` after `setup` and `warm-cache`. That job runs only when at least one contract switch is on; with all of them off it is skipped and no other job changes. Inside it, each feature is its own job, gated on its own switches (the two OpenAPI checks share the `openapi` job).
-- A failed contract check fails `🎯 All Tests Passed`; a skipped one passes. The release job does not wait for the contract checks.
+- A failed contract check fails `🎯 All Tests Passed`; a skipped one passes.
+- **The release job does not wait for the contract checks, by design.** A release is a tag on a commit whose pull request and default-branch push already ran them, and a tag push has no comparison base: the migration lint is skipped there, and the `pr-base` breaking-change check passes with a warning. A red contract check on a tag run therefore shows in the status check without holding the release back. To make releases wait for them, add `contract-checks` to the `needs` of the `release` job in `fortress.yml`, and to its `if` condition the requirement that `needs.contract-checks.result` is `success` or `skipped`.
 - The setup job's summary lists every switch in its Feature Flags table, and the completion report lists the contract-checks job when it ran.
 - A pull request that changes only Markdown files or files under `docs/` skips the whole pipeline, these checks included.
 
@@ -94,11 +99,11 @@ With `ENABLE_POSTGRES_SERVICE=true`, the `test-go` and `benchmark-go` jobs decla
 
 - the image from `MAGE_X_POSTGRES_IMAGE` (`postgres:18.7` pinned by digest, by default);
 - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_INITDB_ARGS` from the settings;
-- a `pg_isready -h 127.0.0.1` health check over TCP, with the configured interval, timeout, and retries (whole seconds);
+- a `pg_isready -h 127.0.0.1` health check over TCP, with the configured interval, timeout, and retries (whole seconds or Go durations, passed to Docker with a unit);
 - the data directory on tmpfs (`/var/lib/postgresql`), so nothing is written to disk;
 - the host port `MAGE_X_POSTGRES_PORT` mapped to the container's 5432.
 
-A **Setup PostgreSQL Service** step then runs `magex postgres:setup` with the service container's id in `MAGE_X_POSTGRES_CONTAINER`. It waits until the server accepts TCP connections (`pg_isready` in the container, then a probe of `127.0.0.1:<port>` from the runner), creates `MAGE_X_POSTGRES_EXTENSIONS`, runs the `MAGE_X_POSTGRES_INIT_SQL` files with `psql` in the container (`ON_ERROR_STOP=1`), and exports the connection URL to the later steps through `GITHUB_ENV`:
+A **Setup PostgreSQL Service** step then runs `magex postgres:setup` with the service container's id in `MAGE_X_POSTGRES_CONTAINER`, listed in `MAGE_X_ENV_PRESERVE` so no env file can replace it. Every other setting `magex` reads from `.github/env` itself. It waits until the server accepts TCP connections (`pg_isready` in the container, then a probe of `127.0.0.1:<port>` from the runner), creates `MAGE_X_POSTGRES_EXTENSIONS`, runs the `MAGE_X_POSTGRES_INIT_SQL` files with `psql` in the container (`ON_ERROR_STOP=1`), and exports the connection URL to the later steps through `GITHUB_ENV`:
 
 ```bash
 DATABASE_URL=postgres://test:test@127.0.0.1:5432/test?sslmode=disable
@@ -119,6 +124,8 @@ magex postgres:down                     # remove the container
 ```
 
 `magex postgres:up` needs Docker. Its container is named `magex-pg-<hash of the repository path>`, publishes PostgreSQL on `127.0.0.1` only, and keeps its data on tmpfs. It is reused while it runs with the same settings (the init SQL is not run again) and recreated when a setting or an init SQL file changes. `postgres:down` removes only a container `magex` created. The `eval` form needs a POSIX shell; don't add `-v` to it, which prints a banner on stdout.
+
+Concurrent runs in one checkout are safe. Two `postgres:up` runs at the same time are serialized by a lock, so they do not both create the container. Two concurrent `postgres:test` runs share one container, and the run that created it removes it when it is done.
 
 ### Writing tests for it
 
@@ -146,9 +153,11 @@ Turn it on with `ENABLE_MIGRATION_LINT=true` and point `MAGE_X_MIGRATION_PATHS` 
 In CI the `migrations-lint` job (`🧾 Migration Lint`) runs `magex migrations:lint`, which:
 
 1. Expands `MAGE_X_MIGRATION_PATHS`. Globs that match no file are a configuration error, so a wrong path fails instead of passing silently.
-2. Picks the files added or modified since the comparison base (deleted files are ignored; a renamed file counts as added). The base is the pull request's base branch, or the commit before a push; `MAGE_X_BASE_REF` overrides both. With a base and no changed migration, the check passes with a notice. It lints every file, and says why, when there is no base (a tag push, or a push that created a branch) or when `MAGE_X_MIGRATION_LINT_CHANGED_ONLY=false`.
+2. Picks the files added or modified since the comparison base (deleted files are ignored; a renamed file counts as added). The base is the pull request's base branch, or the commit before a push; `MAGE_X_BASE_REF` overrides both. With a base and no changed migration, the check passes with a notice. It lints every file, and says why, when there is no base (for example, a push that created a branch) or when `MAGE_X_MIGRATION_LINT_CHANGED_ONLY=false`.
 3. Runs squawk at the pinned version, downloaded over HTTPS and verified against the pinned SHA-256 digest for the runner's platform, with `--pg-version` from `MAGE_X_SQUAWK_PG_VERSION`, `pg_version` in the squawk config, or the `MAGE_X_POSTGRES_IMAGE` tag.
 4. Reports each violation as `file:line:col: error: [squawk/<rule>] message`, as an error annotation titled `squawk/<rule>` on that line, and as a row in the job summary. Any violation fails the check.
+
+**Tag pushes skip the lint**, with a notice in the log and the job summary. A push that creates a tag has no comparison base: its "before" commit is all zeros, and `actions/checkout` sets no `origin/HEAD`. The lint would therefore check every migration, including ones that shipped before it was enabled. The pull request and the default-branch push that brought a release's migrations in have already linted them.
 
 Tune the rules in `.squawk.toml` at the repository root (or the file in `MAGE_X_SQUAWK_CONFIG`):
 
@@ -176,12 +185,12 @@ Turn it on with `ENABLE_MIGRATION_APPLY_CHECK=true` and set `MAGE_X_MIGRATE_COMM
 In CI the `migrations-apply` job (`🐘 Migration Apply Check`) starts a PostgreSQL service from the `20-postgres.env` settings (whether or not `ENABLE_POSTGRES_SERVICE` is on), runs `magex postgres:setup`, then `magex migrations:apply`, which works in three phases:
 
 1. **fresh**: recreates the `magex_migrate_fresh` database, runs the command with that database's URL in `DATABASE_URL`, and checks that the database now has at least one table, which proves the command used the URL.
-2. **upgrade**: recreates `magex_migrate_upgrade`, checks the starting release out into a temporary git worktree, and runs the command there (the released schema), then again in the repository (this commit's new migrations on top), and checks for tables. This catches a new migration that only works on an empty database. The starting point is `MAGE_X_MIGRATE_BASE_REF`, else the highest `vX.Y.Z` tag reachable from the comparison base (or from `HEAD` without one). Prerelease tags and a tag on `HEAD` itself (a release build) are ignored. Without a starting point the phase is skipped with the notice `no release tag found; skipping upgrade check`. It does not run when the fresh phase failed.
-3. **schema comparison**: runs `pg_dump --schema-only --no-owner --no-privileges` on both databases in the service container, drops comments, `SET` lines, and blank lines, and fails with a unified diff (up to 200 lines) when the schemas differ. Migration tools skip the versions they already applied, so an edit to a released migration reaches the fresh database but not the upgraded one; this phase catches it. It compares structure only, not rows, runs only when the upgrade phase ran, and is turned off with `MAGE_X_MIGRATE_SCHEMA_COMPARE=false`.
+2. **upgrade**: recreates `magex_migrate_upgrade`, checks the starting release out into a temporary git worktree, and runs the command there (the released schema), then again in the repository (this commit's new migrations on top), and checks for tables. This catches a new migration that only works on an empty database. The starting point is `MAGE_X_MIGRATE_BASE_REF`, else the highest `vX.Y.Z` tag reachable from the comparison base (or from `HEAD` without one). Prerelease tags and a tag on `HEAD` itself (a release build) are ignored. Without a starting point the phase is skipped with the notice `no release tag found; skipping upgrade check`. It is also skipped with a notice when the starting release predates the migrations: the module directory does not exist at that ref, or `MAGE_X_MIGRATION_PATHS` matches no file there. It does not run when the fresh phase failed.
+3. **schema comparison**: runs `pg_dump --schema-only --no-owner --no-privileges` on both databases in the service container, drops comments, `SET` lines, and blank lines, and fails with a unified diff (up to 200 lines) when the schemas differ. Migration tools skip the versions they already applied, so an edit to a released migration reaches the fresh database but not the upgraded one; this phase catches it. It compares structure only, not rows, runs only when the upgrade phase ran, and is turned off with `MAGE_X_MIGRATE_SCHEMA_COMPARE=false`. By default it leaves out the bookkeeping tables of the migration tools `magex` knows (the MAGE-X configuration docs list them). `MAGE_X_MIGRATE_SCHEMA_EXCLUDE`, a comma-separated list of table name patterns, replaces that list, and an empty value leaves out nothing. Set it in `90-project.env` only when you need to; `10-migrations.env` leaves it unset on purpose.
 
-Each run of the command is limited by `MAGE_X_MIGRATE_TIMEOUT`. Both scratch databases are dropped at the end, also after a failure. The job summary has one row per phase, and a failure names the phase, the step, and the reason, for example `migrations:apply: upgrade from v1.4.0 failed while applying HEAD's migrations on top of v1.4.0: exit status 1`.
+Each run of the command is limited by `MAGE_X_MIGRATE_TIMEOUT`, so the job's 45-minute limit leaves room for the three runs (fresh, release, and `HEAD`) at the default 10 minutes. Both scratch databases are dropped at the end, also after a failure. The job summary has one row per phase, and a failure names the phase, the step, and the reason, for example `migrations:apply: upgrade from v1.4.0 failed while applying HEAD's migrations on top of v1.4.0: exit status 1`.
 
-The scratch databases are created empty: `MAGE_X_POSTGRES_EXTENSIONS` and `MAGE_X_POSTGRES_INIT_SQL` go into `MAGE_X_POSTGRES_DB` only, so the migrations must create the extensions they use (`CREATE EXTENSION IF NOT EXISTS ...`), as they must in production anyway.
+The scratch databases get the extensions in `MAGE_X_POSTGRES_EXTENSIONS`, but not the `MAGE_X_POSTGRES_INIT_SQL` files, which may create tables of their own and would hide what the migrations build. Those files run only in `MAGE_X_POSTGRES_DB`, where `postgres:setup` applies them.
 
 Locally:
 
@@ -206,7 +215,7 @@ The upgrade phase needs the release tags (`git fetch --tags`). Two `migrations:a
 - **records what it applied**, so a second run applies only what is new. The upgrade phase runs it at the release and then at `HEAD` against the same database;
 - **works from the repository root, at the release too**: the upgrade phase runs the same command in the release's checkout.
 
-The command runs without a shell. It is split into arguments like shell words; `$NAME` and `${NAME}` are replaced from the command's environment when it runs (`$$` is a literal `$`, an unset variable is an error, and a value is never split into several arguments). Pipes, redirection, and `&&` reach the program as plain arguments, so put such logic in a program or a script.
+The command runs without a shell. It is split into arguments like shell words; `$NAME` and `${NAME}` are replaced from the command's environment when it runs (`$$` then becomes a literal `$`, an unset variable is an error, and a value is never split into several arguments). In the env files, such a value needs single quotes, which both loaders keep exactly as written. Pipes, redirection, and `&&` reach the program as plain arguments, so put such logic in a program or a script.
 
 **A Go program in the repository** reads the URL itself:
 
@@ -247,7 +256,7 @@ MAGE_X_MIGRATE_COMMAND='go run -tags postgres github.com/golang-migrate/migrate/
 
 The contract-check jobs install only Go and MAGE-X, so a CLI must come from the command itself: `go run <module>@<version>` builds a pinned version, verified by the Go checksum database, without adding it to `go.mod`. A CLI that is already on `PATH` works the same way: `'migrate -path db/migrations -database ${DATABASE_URL} up'`.
 
-**Adopting the check.** The upgrade phase runs the command in the latest release's checkout. If that release has no migrate command yet (for example, `cmd/migrate` is new in this pull request), set `MAGE_X_MIGRATE_BASE_REF` to a commit that has it until the next release. Tags with a prefix, such as `api/v1.2.0`, are not searched; set `MAGE_X_MIGRATE_BASE_REF` for those too. When `MAGE_X_MIGRATE_TIMEOUT` expires, `magex` stops the process it started: with `go run` that is the `go` command, not the program it launched, so build the tool first if migrations can run long.
+**Adopting the check.** The upgrade phase runs the command in the latest release's checkout. A release that predates the migrations altogether (no module directory, or no file matching `MAGE_X_MIGRATION_PATHS`) skips the phase with a notice. A release that has migrations but no migrate command yet (for example, `cmd/migrate` is new in this pull request) fails the phase; set `MAGE_X_MIGRATE_BASE_REF` to a commit that has the command until the next release. Tags with a prefix, such as `api/v1.2.0`, are not searched; set `MAGE_X_MIGRATE_BASE_REF` for those too. When `MAGE_X_MIGRATE_TIMEOUT` expires, `magex` stops the process it started: with `go run` that is the `go` command, not the program it launched, so build the tool first if migrations can run long.
 
 <br>
 
@@ -263,7 +272,7 @@ In CI the `openapi` job (`📜 OpenAPI Checks`) runs, in order:
 
 ### Breaking-change check
 
-- **Base.** With `MAGE_X_OPENAPI_BASE=pr-base` (the default), the pull request's base branch, or the commit before a push; `MAGE_X_BASE_REF` overrides both. With `last-tag`, the highest `vX.Y.Z` tag reachable from `HEAD` that does not point at `HEAD` itself, so a tag push compares the new release with the previous one.
+- **Base.** With `MAGE_X_OPENAPI_BASE=pr-base` (the default), the pull request's base branch, or the commit before a push; `MAGE_X_BASE_REF` overrides both. A push that creates a ref, such as a release tag, has no such base, so the check is skipped there with a warning annotation and a job summary line, and the job passes; the pull request already compared the change. With `last-tag`, the base is the highest `vX.Y.Z` tag reachable from `HEAD` that does not point at `HEAD` itself, so a tag push compares the new release with the previous one.
 - **When it runs.** Whenever any committed file differs between the base and `HEAD`, because a breaking change can sit in an external `$ref` outside the globs. When nothing changed, it passes with a notice.
 - **Comparison.** The base commit is checked out into a temporary git worktree, so external `$ref`s resolve against the base tree, and every spec present at the base or `HEAD` is compared with oasdiff. A new spec passes with a notice. A removed spec is a breaking change (`api-spec-removed`). A spec moved with byte-identical content is a rename and is compared with its old path.
 - **oasdiff configuration.** oasdiff runs in the base worktree, so only the base's `.oasdiff.*` file applies: a pull request cannot loosen its own check by editing it. `magex` prints a notice when it changed.
@@ -366,7 +375,7 @@ go get -tool golang.org/x/tools/cmd/stringer@v0.30.0
 //go:generate go tool stringer -type=Color
 ```
 
-**`MAGE_X_GENERATE_TOOLS`** is the alternative for generators that cannot be tool dependencies of the module. It lists `package@version` entries, separated by commas or spaces, with exact versions only: `vX.Y.Z`, a prerelease, or a pseudo-version. `latest`, branches, ranges, one package at two versions, and two packages with the same binary name are rejected. `magex` installs each with `go install` into its own versioned directory in its tool cache, verified by the Go checksum database (it warns when `GOSUMDB`, `GONOSUMDB`, `GOPRIVATE`, or `GOINSECURE` bypasses it), and puts those directories first on `PATH` for the generation command only:
+**`MAGE_X_GENERATE_TOOLS`** is the alternative for generators that cannot be tool dependencies of the module. It lists `package@version` entries, separated by commas or spaces, with exact versions only: `vX.Y.Z`, a prerelease, or a pseudo-version. `latest`, branches, ranges, one package at two versions, and two packages with the same binary name are rejected. `magex` installs each with `go install` into its own versioned directory in its tool cache, verified by the Go checksum database (it warns when `GOSUMDB=off`, or a `GONOSUMDB` or `GOPRIVATE` pattern, skips that check), and puts those directories first on `PATH` for the generation command only:
 
 ```bash
 MAGE_X_GENERATE_TOOLS="golang.org/x/tools/cmd/stringer@v0.30.0"
@@ -385,9 +394,9 @@ Generators that are not Go programs are not installed by either mechanism; the j
 | Check              | Passes                                                        | Fails                                                                                                                                     | Passes with a notice or warning                                                                                     |
 |--------------------|---------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------|
 | PostgreSQL setup   | Server ready, extensions and init SQL applied, URL exported   | Server not ready within the retries; an extension or init SQL statement fails; an init SQL file is missing or a symlink                  | (none)                                                                                                              |
-| Migration lint     | No violation in the selected files                            | Any squawk violation; globs match no file; an invalid squawk config                                                                       | No migration changed since the base; every selected file excluded by `excluded_paths`                              |
-| Migration apply    | Every phase that ran passed                                   | The command exits non-zero or times out; it created no tables; the schemas differ; PostgreSQL is unreachable                             | No release tag (the upgrade and the schema comparison are skipped); `pg_dump` unavailable (comparison skipped)     |
-| OpenAPI breaking   | No breaking change, or every one allowed                      | A breaking change no rule allows; no base in a `pull_request` or `merge_group` run; globs match no spec                                  | Nothing changed since the base; no base on a push (a warning annotation); `last-tag` before the first release      |
+| Migration lint     | No violation in the selected files                            | Any squawk violation; globs match no file; an invalid squawk config                                                                       | No migration changed since the base; every selected file excluded by `excluded_paths`; a tag push (lint skipped)   |
+| Migration apply    | Every phase that ran passed                                   | The command exits non-zero or times out; it created no tables; the schemas differ; PostgreSQL is unreachable                             | No release tag, or a release that predates the migrations (the upgrade and the schema comparison are skipped); `pg_dump` unavailable (comparison skipped) |
+| OpenAPI breaking   | No breaking change, or every one allowed                      | A breaking change no rule allows; no base in a `pull_request` or `merge_group` run; globs match no spec                                  | Nothing changed since the base; no base on a push, such as a tag push (a warning annotation); `last-tag` before the first release |
 | OpenAPI changelog  | Always, unless it errors                                      | Only configuration or tool errors                                                                                                         | (none)                                                                                                              |
 | OpenAPI lint       | No finding at or above the fail severity                      | A finding at or above it; globs match no spec; an invalid ruleset                                                                         | (none)                                                                                                              |
 | Generated code     | The command changed no file                                   | A file changed, was added, or was deleted; the tree was dirty before the command; the command failed or timed out                         | No `//go:generate` directive found (nothing to generate)                                                            |
@@ -447,9 +456,15 @@ GOFLAGS=-count=1
 
 `magex` never fetches. The contract-check jobs check out the full history and tags (`fetch-depth: 0`); a custom workflow that runs these commands needs the same, or `MAGE_X_BASE_REF`. Without the history, `openapi:breaking` fails in a pull request with a `no comparison base` error, the migration lint checks every file, and the apply check skips the upgrade. Locally, run `git fetch --tags`, and `git remote set-head origin --auto` when `origin/HEAD` is missing.
 
-### A tag push lints every migration
+### Release tag runs
 
-A push that creates a ref, such as a release tag, has no base, so the migration lint checks every file `MAGE_X_MIGRATION_PATHS` matches. If migrations that shipped before you enabled the lint have violations, list them in `excluded_paths` in `.squawk.toml`. On the same push, `openapi:breaking` with `pr-base` is skipped with a warning; `last-tag` compares the release with the previous one.
+A push that creates a ref, such as a release tag, has no comparison base. On a tag push:
+
+- the migration lint is skipped, with a notice in the job summary, because it would otherwise check every migration (the pull request and the default-branch push already linted them);
+- `openapi:breaking` with `pr-base` is skipped with a warning annotation and passes; with `last-tag` it compares the release with the previous one;
+- the migration apply check and the generated code check run as usual; the upgrade starts from the previous release, since a tag on `HEAD` is ignored.
+
+Elsewhere without a base (a local clone with no `origin/HEAD`, or `all=true`), the lint checks every file. If migrations that shipped before you enabled the lint have violations, list them in `excluded_paths` in `.squawk.toml`.
 
 ### Private modules
 
@@ -489,7 +504,7 @@ Override the pins in `90-project.env`. The tool cache keys include the pins, so 
 
 ### The tool cache
 
-The contract-check jobs restore the MAGE-X tool cache before the checks and save it at the end, also after a failed check, keyed on the runner OS and architecture, the job's pins, `MAGE_X_VERSION`, and (for go-installed tools) `GO_PRIMARY_VERSION`. A cancelled run saves nothing, and an exact cache hit is not saved again. `magex` verifies every cached tool before it runs it and reinstalls one that does not match. To force a fresh install, change a pin or delete the `magex-tools-*` entry under the repository's Actions caches.
+The contract-check jobs restore the MAGE-X tool cache before the checks and save it at the end, also after a failed check, keyed on the runner OS and architecture, the job's pins, `MAGE_X_VERSION`, and (for go-installed tools) `GO_PRIMARY_VERSION`. A cancelled run saves nothing, and an exact cache hit is not saved again. `magex` checks every cached tool before it runs it and reinstalls one that does not match: a prebuilt binary must match its pinned SHA-256, and a go-installed tool must report the pinned package and version in its build info (`go version -m`). To force a fresh install, change a pin or delete the `magex-tools-*` entry under the repository's Actions caches.
 
 ### Windows and macOS
 
@@ -501,25 +516,25 @@ The contract-check jobs restore the MAGE-X tool cache before the checks and save
 
 ## Settings reference
 
-Every setting the four env files define, with its default. Booleans are `true` or `false`; durations are Go durations such as `10m` or `90s`.
+Every setting the four env files define, with its default, plus `MAGE_X_MIGRATE_SCHEMA_EXCLUDE`, which `10-migrations.env` documents but leaves unset. Booleans are `true` or `false`; durations are Go durations such as `10m` or `90s`.
 
 ### 20-postgres.env
 
 | Setting                           | Default                                                                                 | Meaning                                                                                                                                   |
 |-----------------------------------|-----------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------|
 | `ENABLE_POSTGRES_SERVICE`         | `false`                                                                                 | Start a PostgreSQL service container in the test-matrix and benchmark jobs and run `magex postgres:setup` before the tests.               |
-| `MAGE_X_POSTGRES_IMAGE`           | `postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328` | Image for the CI service and `postgres:up`. Keep the `@sha256:` digest; an undigested image logs a warning.                              |
-| `MAGE_X_POSTGRES_DB`              | `test`                                                                                  | Database created at container startup: letters, digits, and `_`, not starting with a digit.                                             |
+| `MAGE_X_POSTGRES_IMAGE`           | `postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328` | Image for the CI services and `postgres:up`. Keep the `@sha256:` digest; an undigested image logs a warning.                             |
+| `MAGE_X_POSTGRES_DB`              | `test`                                                                                  | Database created at container startup: letters, digits, `_`, and `-`, starting with a letter or `_`, at most 63 characters.             |
 | `MAGE_X_POSTGRES_USER`            | `test`                                                                                  | Superuser created at container startup, same rules as the database name.                                                                  |
 | `MAGE_X_POSTGRES_PASSWORD`        | `test`                                                                                  | Its password: a fixed credential for a throwaway database, not a secret.                                                                  |
-| `MAGE_X_POSTGRES_PORT`            | `5432`                                                                                  | Host port mapped to the container's 5432 (1-65535); the URL uses it.                                                                      |
-| `MAGE_X_POSTGRES_EXTENSIONS`      | (none)                                                                                  | Comma-separated extensions created before the tests (`CREATE EXTENSION IF NOT EXISTS`), names matching `^[a-z_][a-z0-9_-]*$`.            |
-| `MAGE_X_POSTGRES_INIT_SQL`        | (none)                                                                                  | Comma-separated SQL files, relative to the repository root, run in order after the extensions.                                          |
+| `MAGE_X_POSTGRES_PORT`            | `5432`                                                                                  | Host port mapped to the container's 5432 (1-65535); the URL uses it. With the service on, not `REDIS_PORT` or 9999.                       |
+| `MAGE_X_POSTGRES_EXTENSIONS`      | (none)                                                                                  | Comma-separated extensions created before the tests and in the apply check's scratch databases; names match `^[a-z_][a-z0-9_-]*$`, at most 63 characters. |
+| `MAGE_X_POSTGRES_INIT_SQL`        | (none)                                                                                  | Comma-separated SQL files, relative to the repository root, run in order after the extensions, in `MAGE_X_POSTGRES_DB` only.             |
 | `MAGE_X_POSTGRES_INITDB_ARGS`     | (none)                                                                                  | Passed to the image as `POSTGRES_INITDB_ARGS`, e.g. `--locale=C --encoding=UTF8`.                                                         |
-| `MAGE_X_POSTGRES_URL_ENV`         | `DATABASE_URL`                                                                          | Variable that receives the connection URL.                                                                                                |
-| `MAGE_X_POSTGRES_HEALTH_RETRIES`  | `10`                                                                                    | Readiness checks before giving up.                                                                                                        |
-| `MAGE_X_POSTGRES_HEALTH_INTERVAL` | `2`                                                                                     | Seconds between readiness checks.                                                                                                         |
-| `MAGE_X_POSTGRES_HEALTH_TIMEOUT`  | `5`                                                                                     | Time limit of one readiness check, in seconds.                                                                                            |
+| `MAGE_X_POSTGRES_URL_ENV`         | `DATABASE_URL`                                                                          | Variable that receives the connection URL; not a name `magex` reserves (`PATH`, `GOFLAGS`, `MAGE_X_*`, proxy variables, and the like).   |
+| `MAGE_X_POSTGRES_HEALTH_RETRIES`  | `10`                                                                                    | Readiness checks before giving up (1-1000).                                                                                               |
+| `MAGE_X_POSTGRES_HEALTH_INTERVAL` | `2`                                                                                     | Pause between readiness checks: whole seconds (`2`) or a Go duration (`500ms`), from 1ms to 86400s.                                       |
+| `MAGE_X_POSTGRES_HEALTH_TIMEOUT`  | `5`                                                                                     | Time limit of one readiness check: whole seconds (`5`) or a Go duration (`5s`), from 1ms to 86400s.                                       |
 
 ### 10-migrations.env
 
@@ -541,6 +556,7 @@ Every setting the four env files define, with its default. Booleans are `true` o
 | `MAGE_X_MIGRATE_BASE_REF`            | (none: the latest release tag)                                     | Branch, tag, or commit the upgrade phase starts from. Empty: the highest `vX.Y.Z` tag reachable from the base, ignoring a tag on `HEAD`.                                     |
 | `MAGE_X_MIGRATE_TIMEOUT`             | `10m`                                                              | Time limit of each run of the command: a Go duration or whole seconds.                                                                                                        |
 | `MAGE_X_MIGRATE_SCHEMA_COMPARE`      | `true`                                                             | Compare the fresh and upgraded schemas with `pg_dump` after both phases pass.                                                                                                 |
+| `MAGE_X_MIGRATE_SCHEMA_EXCLUDE`      | (unset: the bookkeeping tables of known migration tools)           | Comma-separated table name patterns the schema comparison leaves out; an empty value leaves out nothing. Listed only as a comment in the file, since an empty value would turn the default off. |
 
 ### 10-openapi.env
 

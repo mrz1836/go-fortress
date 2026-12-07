@@ -709,7 +709,7 @@ When enabled, the test-matrix and benchmark jobs start a `postgres` service from
 DATABASE_URL=postgres://test:test@127.0.0.1:5432/test?sslmode=disable
 ```
 
-The database, user, password, host port, initdb arguments, URL variable name (`MAGE_X_POSTGRES_URL_ENV`), and health checks (`MAGE_X_POSTGRES_HEALTH_*`, whole seconds) are configurable. The `test` password is a fixed credential for a throwaway CI database, not a secret. Service containers only run on Linux runners. When disabled, the jobs run only an idle placeholder container in the service slot.
+The database, user, password, host port, initdb arguments, URL variable name (`MAGE_X_POSTGRES_URL_ENV`), and health checks (`MAGE_X_POSTGRES_HEALTH_*`, whole seconds or Go durations such as `500ms`) are configurable. Setup checks them by the rules MAGE-X applies, and fails on an invalid value only when a job starts the service. The `test` password is a fixed credential for a throwaway CI database, not a secret. Service containers only run on Linux runners. When disabled, the jobs run only an idle placeholder container in the service slot.
 
 Locally, `magex postgres:test` starts the same database, runs the tests with the URL set, and removes it; `eval "$(magex postgres:up)"` and `magex postgres:down` cover a longer session.
 
@@ -728,10 +728,11 @@ Optional checks for PostgreSQL schema migrations, run by the `contract-checks` j
 ENABLE_MIGRATION_LINT=true                        # magex migrations:lint (squawk)
 ENABLE_MIGRATION_APPLY_CHECK=true                 # magex migrations:apply
 MAGE_X_MIGRATION_PATHS=db/migrations/**/*.sql     # Comma-separated globs
-MAGE_X_MIGRATE_COMMAND="go run ./cmd/migrate"     # Required by the apply check
+# Required by the apply check (a comment never follows a quoted value)
+MAGE_X_MIGRATE_COMMAND="go run ./cmd/migrate"
 ```
 
-- **Migration lint** runs [squawk](https://github.com/sbdchd/squawk), downloaded by MAGE-X at a pinned version and verified against pinned SHA-256 digests, on the migrations changed against the pull request base (`MAGE_X_MIGRATION_LINT_CHANGED_ONLY=false` lints them all). It fails on statements that are unsafe on a live database, such as `CREATE INDEX` without `CONCURRENTLY` or a column type change, and reports each finding as an annotation titled `squawk/<rule>`.
+- **Migration lint** runs [squawk](https://github.com/sbdchd/squawk), downloaded by MAGE-X at a pinned version and verified against pinned SHA-256 digests, on the migrations changed against the pull request base (`MAGE_X_MIGRATION_LINT_CHANGED_ONLY=false` lints them all). It fails on statements that are unsafe on a live database, such as `CREATE INDEX` without `CONCURRENTLY` or a column type change, and reports each finding as an annotation titled `squawk/<rule>`. Tag pushes skip it with a notice: a new tag has no comparison base, and the pull request already linted its migrations.
 - **Migration apply check** starts a PostgreSQL service from the `20-postgres.env` settings (no need for `ENABLE_POSTGRES_SERVICE`) and runs `MAGE_X_MIGRATE_COMMAND`, which gets the scratch database URL in `DATABASE_URL`, in three phases: on a fresh database; as an upgrade from the latest release tag below `HEAD` (`MAGE_X_MIGRATE_BASE_REF` overrides the starting point); and a `pg_dump --schema-only` comparison of the two databases (`MAGE_X_MIGRATE_SCHEMA_COMPARE`), which catches edits to migrations that were already released. Each scratch database must gain at least one table. It needs a Linux `PRIMARY_RUNNER`. To pass the URL as an argument, single-quote the setting so it expands when the command runs, not when the env files load: `MAGE_X_MIGRATE_COMMAND='migrate -path db/migrations -database ${DATABASE_URL} up'`. The job installs only Go and MAGE-X, so in CI run such a CLI through `go run <module>@<version>`.
 
 The job takes no secrets and has read-only access, so it also runs on fork pull requests. With both switches off it is skipped and the rest of the pipeline is unchanged; when it runs, a failure blocks the `🎯 All Tests Passed` check.
@@ -771,7 +772,8 @@ An optional check that committed generated code is up to date, run by the `gener
 ```bash
 # In .github/env/90-project.env (defaults live in .github/env/10-generate.env)
 ENABLE_GENERATED_CODE_CHECK=true                  # magex generate:check
-MAGE_X_GENERATE_COMMAND="magex generate"          # go generate in every module (default)
+# go generate in every module (the default; a comment never follows a quoted value)
+MAGE_X_GENERATE_COMMAND="magex generate"
 ```
 
 `magex generate:check` runs the generation command on the clean checkout and fails when it changes, adds, or deletes any file, with an annotation on each out-of-date file and the diff in the log and step summary. Run `magex generate` and commit the result to fix it. Pin generators as go.mod `tool` directives (`//go:generate go tool stringer ...`); `MAGE_X_GENERATE_TOOLS` lists `module@vX.Y.Z` generators (exact versions only) that MAGE-X installs and caches instead.
