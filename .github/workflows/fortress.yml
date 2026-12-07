@@ -281,7 +281,7 @@ jobs:
       race-detection-enabled: ${{ needs.setup.outputs.race-detection-enabled }}
       test-matrix: ${{ needs.setup.outputs.test-matrix }}
       redis-enabled: ${{ needs.setup.outputs.redis-enabled }}
-      redis-version: ${{ needs.setup.outputs.redis-version }}
+      redis-image: ${{ needs.setup.outputs.redis-image }}
       redis-host: ${{ needs.setup.outputs.redis-host }}
       redis-port: ${{ needs.setup.outputs.redis-port }}
       redis-health-retries: ${{ needs.setup.outputs.redis-health-retries }}
@@ -324,7 +324,7 @@ jobs:
       go-secondary-version: ${{ needs.setup.outputs.go-secondary-version }}
       benchmark-timeout: 30
       redis-enabled: ${{ needs.setup.outputs.redis-enabled }}
-      redis-version: ${{ needs.setup.outputs.redis-version }}
+      redis-image: ${{ needs.setup.outputs.redis-image }}
       redis-host: ${{ needs.setup.outputs.redis-host }}
       redis-port: ${{ needs.setup.outputs.redis-port }}
       redis-health-retries: ${{ needs.setup.outputs.redis-health-retries }}

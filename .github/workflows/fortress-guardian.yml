@@ -89,8 +89,9 @@ jobs:
       env-json: ${{ steps.load-env.outputs.env-json }}
       primary-runner: ${{ steps.load-env.outputs.primary-runner }}
       guardian-enabled: ${{ steps.extract-vars.outputs.guardian-enabled }}
-      redis-enabled: ${{ steps.extract-vars.outputs.redis-enabled }}
-      redis-version: ${{ steps.extract-vars.outputs.redis-version }}
+      redis-enabled: ${{ steps.redis-config.outputs.redis-enabled }}
+      redis-image: ${{ steps.redis-config.outputs.redis-image }}
+      redis-version: ${{ steps.redis-config.outputs.redis-version }}
       go-primary-version: ${{ steps.extract-vars.outputs.go-primary-version }}
     steps:
       # ====================================================================
@@ -110,20 +111,16 @@ jobs:
 
       - name: Extract configuration values
         id: extract-vars
+        env:
+          # Route env-json through env: so a value containing a quote cannot break out of the script
+          ENV_JSON: ${{ steps.load-env.outputs.env-json }}
         run: |
-          ENV_JSON='${{ steps.load-env.outputs.env-json }}'
-
           # Extract Guardian settings
           GUARDIAN_ENABLED=$(echo "$ENV_JSON" | jq -r '.ENABLE_CI_GUARDIAN // "false"')
           echo "guardian-enabled=$GUARDIAN_ENABLED" >> "$GITHUB_OUTPUT"
           echo "Guardian enabled: $GUARDIAN_ENABLED"
 
-          # Extract Redis settings
-          REDIS_ENABLED=$(echo "$ENV_JSON" | jq -r '.ENABLE_REDIS_SERVICE // "false"')
-          REDIS_VERSION=$(echo "$ENV_JSON" | jq -r '.REDIS_VERSION // "7-alpine"')
-          echo "redis-enabled=$REDIS_ENABLED" >> "$GITHUB_OUTPUT"
-          echo "redis-version=$REDIS_VERSION" >> "$GITHUB_OUTPUT"
-          echo "Redis enabled: $REDIS_ENABLED (version: $REDIS_VERSION)"
+          # Redis settings come from the "Configure Redis" step below
 
           # Extract Go version
           GO_PRIMARY_VERSION=$(echo "$ENV_JSON" | jq -r '.GO_PRIMARY_VERSION // "1.24.x"')
@@ -145,6 +142,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The same action the test jobs use (fortress-setup-config.yml), so the Guardian
+      # Redis service follows the same switches (ENABLE_REDIS_SERVICE, REDIS_SERVICE_MODE
+      # with go.mod auto-detection) and starts from the same validated, digest-pinned
+      # image (REDIS_IMAGE). It runs after the full checkout, which has every go.mod.
+      - name: Configure Redis
+        id: redis-config
+        if: steps.extract-vars.outputs.guardian-enabled == 'true'
+        uses: ./.github/actions/configure-redis
+        with:
+          env-json: ${{ steps.load-env.outputs.env-json }}
 
       - name: Parse environment variables
         if: steps.extract-vars.outputs.guardian-enabled == 'true'
@@ -224,11 +232,12 @@ jobs:
       security-events: write # Required for SARIF upload
 
     # Redis service container (conditionally enabled)
-    # The busybox placeholder (used when Redis is disabled) is digest-pinned, matching
+    # The digest-pinned REDIS_IMAGE (via configure-redis) when enabled; when disabled, the
+    # busybox placeholder pinned by tag and digest, the same reference as in
     # fortress-test-matrix.yml and fortress-benchmarks.yml.
     services:
       redis:
-        image: ${{ needs.validate.outputs.redis-enabled == 'true' && format('redis:{0}', needs.validate.outputs.redis-version) || 'busybox@sha256:dc2d74b28e4cf8984fa52af1f39bc7c3d9c73760b41a74d629f5d11b1ab28616' }}
+        image: ${{ needs.validate.outputs.redis-enabled == 'true' && needs.validate.outputs.redis-image || 'busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4' }}
         options: ${{ needs.validate.outputs.redis-enabled == 'true' && '--health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 10' || '--entrypoint sh' }}
         ports:
           - ${{ needs.validate.outputs.redis-enabled == 'true' && '6379:6379' || '9999:9999' }}
@@ -372,6 +381,11 @@ jobs:
         continue-on-error: true
 
       - name: Build detailed results summary
+        env:
+          # Empty when Guardian is disabled: the validate job configures Redis only when it runs
+          REDIS_ENABLED: ${{ needs.validate.outputs.redis-enabled }}
+          REDIS_IMAGE_REF: ${{ needs.validate.outputs.redis-image }}
+          REDIS_IMAGE_TAG: ${{ needs.validate.outputs.redis-version }}
         run: |
           # Calculate timing
           START_TIME="${{ github.event.workflow_run.created_at || github.event.pull_request.created_at || '' }}"
@@ -584,8 +598,11 @@ jobs:
             echo "| Go Version | ${{ needs.validate.outputs.go-primary-version }} |"
             echo "| Runner | ubuntu-24.04 |"
             echo "| Guardian Enabled | ${{ needs.validate.outputs.guardian-enabled }} |"
-            echo "| Redis Enabled | ${{ needs.validate.outputs.redis-enabled }} |"
-            echo "| Redis Version | ${{ needs.validate.outputs.redis-version }} |"
+            echo "| Redis Enabled | ${REDIS_ENABLED:-false} |"
+            if [[ "$REDIS_ENABLED" == "true" ]]; then
+              echo "| Redis Version | $REDIS_IMAGE_TAG |"
+              echo "| Redis Image | \`$REDIS_IMAGE_REF\` |"
+            fi
             echo ""
             echo "---"
             echo ""

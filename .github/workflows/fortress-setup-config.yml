@@ -133,8 +133,11 @@ on:
       redis-enabled:
         description: "Whether Redis service is enabled"
         value: ${{ jobs.setup-config.outputs.redis-enabled }}
+      redis-image:
+        description: "Redis Docker image reference for the service container (digest-pinned by default)"
+        value: ${{ jobs.setup-config.outputs.redis-image }}
       redis-version:
-        description: "Redis Docker image version"
+        description: "Tag of the Redis image, for logs and summaries"
         value: ${{ jobs.setup-config.outputs.redis-version }}
       redis-host:
         description: "Redis host for tests"
@@ -293,6 +296,7 @@ jobs:
       gofortress-version: ${{ steps.extract-version.outputs.version }}
       gofortress-released: ${{ steps.extract-version.outputs.released }}
       redis-enabled: ${{ steps.redis-config.outputs.redis-enabled }}
+      redis-image: ${{ steps.redis-config.outputs.redis-image }}
       redis-version: ${{ steps.redis-config.outputs.redis-version }}
       redis-host: ${{ steps.redis-config.outputs.redis-host }}
       redis-port: ${{ steps.redis-config.outputs.redis-port }}
@@ -1090,6 +1094,9 @@ jobs:
         id: config-summary-part2
         env:
           ENV_JSON: ${{ steps.load-env.outputs.env-json }}
+          # Resolved values from configure-redis (REDIS_IMAGE in the env files is the raw setting)
+          REDIS_ENABLED: ${{ steps.redis-config.outputs.redis-enabled }}
+          REDIS_IMAGE_REF: ${{ steps.redis-config.outputs.redis-image }}
           POSTGRES_ENABLED: ${{ steps.postgres-config.outputs.postgres-enabled }}
           POSTGRES_IMAGE: ${{ steps.postgres-config.outputs.postgres-image }}
           MIGRATION_LINT_ENABLED: ${{ steps.contract-checks-config.outputs.migration-lint-enabled }}
@@ -1134,7 +1141,11 @@ jobs:
           echo "| **Race Detection** | $([ "${{ env.ENABLE_RACE_DETECTION }}" == "true" ] && echo "✅" || echo "❌") | $([ "${{ env.ENABLE_RACE_DETECTION }}" == "true" ] && echo "-race flag" || echo "No race detection") |" >> $GITHUB_STEP_SUMMARY
           echo "| **Static Analysis** | $([ "${{ env.ENABLE_STATIC_ANALYSIS }}" == "true" ] && echo "✅" || echo "❌") | $([ "${{ env.ENABLE_STATIC_ANALYSIS }}" == "true" ] && echo "go vet" || echo "Skipped") |" >> $GITHUB_STEP_SUMMARY
           echo "| **YAML Linting** | $([ "${{ env.ENABLE_YAML_LINT }}" == "true" ] && echo "✅" || echo "❌") | $([ "${{ env.ENABLE_YAML_LINT }}" == "true" ] && echo "yamlfmt" || echo "Skipped") |" >> $GITHUB_STEP_SUMMARY
-          echo "| **Redis Service** | $([ "${{ steps.redis-config.outputs.redis-enabled }}" == "true" ] && echo "✅" || echo "❌") | $([ "${{ steps.redis-config.outputs.redis-enabled }}" == "true" ] && echo "Redis ${{ env.REDIS_VERSION }}" || echo "Not available") |" >> $GITHUB_STEP_SUMMARY
+          if [[ "$REDIS_ENABLED" == "true" ]]; then
+            echo "| **Redis Service** | ✅ | \`${REDIS_IMAGE_REF%%@*}\` |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **Redis Service** | ❌ | Not available |" >> $GITHUB_STEP_SUMMARY
+          fi
           if [[ "$POSTGRES_ENABLED" == "true" ]]; then
             echo "| **PostgreSQL Service** | ✅ | \`${POSTGRES_IMAGE%%@*}\` |" >> $GITHUB_STEP_SUMMARY
           else
@@ -1185,6 +1196,11 @@ jobs:
         id: config-summary-part3
         env:
           ENV_JSON: ${{ steps.load-env.outputs.env-json }}
+          # Resolved values from configure-redis (REDIS_IMAGE in the env files is the raw setting)
+          REDIS_ENABLED: ${{ steps.redis-config.outputs.redis-enabled }}
+          REDIS_IMAGE_REF: ${{ steps.redis-config.outputs.redis-image }}
+          REDIS_IMAGE_TAG: ${{ steps.redis-config.outputs.redis-version }}
+          REDIS_ADDRESS: ${{ steps.redis-config.outputs.redis-host }}:${{ steps.redis-config.outputs.redis-port }}
           POSTGRES_ENABLED: ${{ steps.postgres-config.outputs.postgres-enabled }}
           POSTGRES_IMAGE: ${{ steps.postgres-config.outputs.postgres-image }}
           POSTGRES_DB: ${{ steps.postgres-config.outputs.postgres-db }}
@@ -1229,17 +1245,20 @@ jobs:
           fi
 
           # Redis Service Configuration (collapsed, only if enabled)
-          if [[ "${{ steps.redis-config.outputs.redis-enabled }}" == "true" ]]; then
-            echo "<details>" >> $GITHUB_STEP_SUMMARY
-            echo "<summary>🗄️ Redis Service</summary>" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "| Setting | Value |" >> $GITHUB_STEP_SUMMARY
-            echo "|---------|-------|" >> $GITHUB_STEP_SUMMARY
-            echo "| **Version** | ${{ steps.redis-config.outputs.redis-version }} |" >> $GITHUB_STEP_SUMMARY
-            echo "| **Connection** | ${{ steps.redis-config.outputs.redis-host }}:${{ steps.redis-config.outputs.redis-port }} |" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
-            echo "</details>" >> $GITHUB_STEP_SUMMARY
-            echo "" >> $GITHUB_STEP_SUMMARY
+          if [[ "$REDIS_ENABLED" == "true" ]]; then
+            {
+              echo "<details>"
+              echo "<summary>🗄️ Redis Service</summary>"
+              echo ""
+              echo "| Setting | Value |"
+              echo "|---------|-------|"
+              echo "| **Version** | $REDIS_IMAGE_TAG |"
+              echo "| **Image** | \`$REDIS_IMAGE_REF\` |"
+              echo "| **Connection** | $REDIS_ADDRESS |"
+              echo ""
+              echo "</details>"
+              echo ""
+            } >> $GITHUB_STEP_SUMMARY
           fi
 
           # PostgreSQL Service Configuration (collapsed, only if enabled)

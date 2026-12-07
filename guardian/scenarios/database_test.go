@@ -1,7 +1,9 @@
 package scenarios_test
 
 import (
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"testing"
 	"time"
@@ -19,12 +21,19 @@ const (
 	// pgServiceWorkflow is the pg-service fixture workflow, relative to this package.
 	pgServiceWorkflow = "../../.github/ci-tester/fixtures/pg-service/.github/workflows/ci.yml"
 
-	// Files that pin the PostgreSQL image or the busybox placeholder, relative to this package.
+	// Files that pin the PostgreSQL image, the Redis image, or the busybox placeholder,
+	// relative to this package.
 	postgresEnvFile         = "../../.github/env/20-postgres.env"
 	configurePostgresAction = "../../.github/actions/configure-postgres/action.yml"
+	redisEnvFile            = "../../.github/env/20-redis.env"
+	configureRedisAction    = "../../.github/actions/configure-redis/action.yml"
 	testMatrixWorkflow      = "../../.github/workflows/fortress-test-matrix.yml"
 	benchmarksWorkflow      = "../../.github/workflows/fortress-benchmarks.yml"
 	guardianWorkflow        = "../../.github/workflows/fortress-guardian.yml"
+
+	// githubDir is the tree whose copies of a pinned image reference must all match:
+	// go-broadcast keeps the pins current by replacing every copy under .github/.
+	githubDir = "../../.github"
 
 	// Representative `go test -v` output (as act prints it) for each pg-service job.
 	pgServiceOnOutput = `[CI/Database (service on)]   | === RUN   TestDatabase
@@ -106,17 +115,25 @@ func TestDatabaseScenarios_Validate(t *testing.T) {
 	}
 }
 
-// TestServiceImagePinsMatch verifies that the digest-pinned images stay in sync
-// across the files that repeat them: the PostgreSQL image in 20-postgres.env,
-// the configure-postgres default, and the fixtures that run the service; and the
-// busybox placeholder in every service slot (Redis and PostgreSQL) of the test,
+// TestServiceImagePinsMatch verifies that the pinned images stay in sync across
+// the files that repeat them: the PostgreSQL image in 20-postgres.env, the
+// configure-postgres default, and the fixtures that run the service; the Redis
+// image in 20-redis.env, the configure-redis default, and every other copy under
+// .github; and the busybox placeholder in every file under .github that names it,
+// which must include each service slot (Redis and PostgreSQL) of the test,
 // benchmark, and Guardian workflows and the pg-service fixture. A bump that
-// misses one file would otherwise leave Guardian testing a different image.
+// misses one file would otherwise leave Guardian testing a different image, and
+// go-broadcast, which updates a pin by replacing every copy of the old reference,
+// would leave the odd copy behind.
 func TestServiceImagePinsMatch(t *testing.T) {
 	t.Parallel()
 
 	postgresPin := regexp.MustCompile(`postgres:[0-9][0-9.]*@sha256:[0-9a-f]{64}`)
-	busyboxPin := regexp.MustCompile(`busybox@sha256:[0-9a-f]{64}`)
+	// Any digest-pinned Redis reference, whatever its tag.
+	redisPin := regexp.MustCompile(`redis:[0-9][A-Za-z0-9._-]*@sha256:[0-9a-f]{64}`)
+	// Any busybox reference with a tag, a digest, or both: a stale digest-only or
+	// tag-only copy must fail as well as a copy with another digest.
+	busyboxRef := regexp.MustCompile(`busybox(?::[A-Za-z0-9_.-]+(?:@sha256:[0-9a-f]+)?|@sha256:[0-9a-f]+)`)
 
 	read := func(t *testing.T, path string) string {
 		t.Helper()
@@ -145,19 +162,80 @@ func TestServiceImagePinsMatch(t *testing.T) {
 		}
 	})
 
+	t.Run("redis image", func(t *testing.T) {
+		t.Parallel()
+
+		env := read(t, redisEnvFile)
+		match := regexp.MustCompile(`(?m)^REDIS_IMAGE=(\S+)$`).FindStringSubmatch(env)
+		require.Len(t, match, 2, "20-redis.env must set REDIS_IMAGE")
+		want := match[1]
+		require.Regexp(t, `^`+redisPin.String()+`$`, want, "the default image must be pinned by tag and digest")
+
+		// configure-redis repeats both defaults: the image, and the deprecated
+		// REDIS_VERSION it compares against to warn that an override is ignored.
+		action := read(t, configureRedisAction)
+		assert.Contains(t, action, `DEFAULT_REDIS_IMAGE="`+want+`"`,
+			"configure-redis must default to the 20-redis.env image")
+		version := regexp.MustCompile(`(?m)^REDIS_VERSION=(\S+)$`).FindStringSubmatch(env)
+		require.Len(t, version, 2, "20-redis.env must keep the deprecated REDIS_VERSION fallback")
+		assert.Contains(t, action, `DEFAULT_REDIS_VERSION="`+version[1]+`"`,
+			"configure-redis must know the REDIS_VERSION that 20-redis.env ships")
+
+		assertSameRefs(t, want, refsUnderGitHub(t, redisPin),
+			[]string{redisEnvFile, configureRedisAction}, "Redis image pin")
+	})
+
 	t.Run("busybox placeholder", func(t *testing.T) {
 		t.Parallel()
 
 		// The reference is the Redis placeholder, the first busybox in the test matrix.
-		reference := busyboxPin.FindString(read(t, testMatrixWorkflow))
-		require.NotEmpty(t, reference, "fortress-test-matrix.yml pins no busybox placeholder")
+		reference := busyboxRef.FindString(read(t, testMatrixWorkflow))
+		require.NotEmpty(t, reference, "fortress-test-matrix.yml names no busybox placeholder")
+		require.Regexp(t, `^busybox:[0-9][0-9.]*@sha256:[0-9a-f]{64}$`, reference,
+			"the placeholder must be pinned by tag and digest")
 
-		for _, path := range []string{testMatrixWorkflow, benchmarksWorkflow, guardianWorkflow, pgServiceWorkflow} {
-			pins := busyboxPin.FindAllString(read(t, path), -1)
-			require.NotEmpty(t, pins, "%s pins no busybox placeholder", path)
-			for _, pin := range pins {
-				assert.Equal(t, reference, pin, "%s pins a different busybox placeholder", path)
-			}
-		}
+		assertSameRefs(t, reference, refsUnderGitHub(t, busyboxRef),
+			[]string{testMatrixWorkflow, benchmarksWorkflow, guardianWorkflow, pgServiceWorkflow}, "busybox placeholder")
 	})
+}
+
+// refsUnderGitHub returns every match of pattern in the regular files under
+// .github, keyed by path (githubDir joined with the path inside .github).
+func refsUnderGitHub(t *testing.T, pattern *regexp.Regexp) map[string][]string {
+	t.Helper()
+
+	refs := make(map[string][]string)
+	err := filepath.WalkDir(githubDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		data, err := os.ReadFile(path) //nolint:gosec // G304: walking this repository's .github tree
+		if err != nil {
+			return err
+		}
+		if found := pattern.FindAllString(string(data), -1); len(found) > 0 {
+			refs[path] = found
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	return refs
+}
+
+// assertSameRefs checks that each required file has at least one reference in
+// refs, and that every reference in refs, in any file, equals want.
+func assertSameRefs(t *testing.T, want string, refs map[string][]string, required []string, what string) {
+	t.Helper()
+
+	for _, path := range required {
+		assert.Contains(t, refs, filepath.Clean(path), "%s has no %s", path, what)
+	}
+	for path, found := range refs {
+		for _, ref := range found {
+			assert.Equal(t, want, ref, "%s has a different %s", path, what)
+		}
+	}
 }

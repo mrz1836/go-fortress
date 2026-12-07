@@ -9,6 +9,9 @@
 #    - Parse Redis settings from environment JSON
 #    - Auto-detect Redis clients in go.mod requirements (when mode=auto)
 #    - Validate configuration values and provide defaults
+#    - Resolve the service image from REDIS_IMAGE (digest-pinned in 20-redis.env), or
+#      from the deprecated REDIS_VERSION when REDIS_IMAGE is empty; validate it like
+#      configure-postgres validates its image, and warn when it has no @sha256: digest
 #    - Support for always/never/auto modes
 #    - Comprehensive logging and status reporting
 #
@@ -33,8 +36,11 @@ outputs:
   redis-enabled:
     description: "Final Redis enabled state (true/false)"
     value: ${{ steps.redis-config.outputs.redis-enabled }}
+  redis-image:
+    description: "Redis Docker image reference for the service container (validated; digest-pinned by default)"
+    value: ${{ steps.redis-config.outputs.redis-image }}
   redis-version:
-    description: "Redis Docker image version"
+    description: "Tag of redis-image, for logs and summaries (the short digest for a digest-only reference, latest for one with neither)"
     value: ${{ steps.redis-config.outputs.redis-version }}
   redis-host:
     description: "Redis host for connections"
@@ -89,10 +95,20 @@ runs:
           exit 1
         fi
 
+        # Image defaults mirror .github/env/20-redis.env (keep the image pin identical to
+        # REDIS_IMAGE there; go-broadcast updates both copies together), so env files that
+        # set neither REDIS_IMAGE nor REDIS_VERSION still get a pinned image.
+        DEFAULT_REDIS_IMAGE="redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
+        # The deprecated REDIS_VERSION that 20-redis.env ships: any other value is an override
+        DEFAULT_REDIS_VERSION="7-alpine"
+        # Longest image reference accepted (the same limit configure-postgres applies)
+        MAX_IMAGE_LENGTH=512
+
         # Extract Redis settings from environment with defaults
         REDIS_ENABLED=$(echo "$ENV_JSON" | jq -r '.ENABLE_REDIS_SERVICE // "false"')
         REDIS_MODE=$(echo "$ENV_JSON" | jq -r '.REDIS_SERVICE_MODE // "auto"')
-        REDIS_VERSION=$(echo "$ENV_JSON" | jq -r '.REDIS_VERSION // "7-alpine"')
+        REDIS_IMAGE=$(echo "$ENV_JSON" | jq -r '.REDIS_IMAGE // ""')
+        REDIS_VERSION=$(echo "$ENV_JSON" | jq -r '.REDIS_VERSION // ""')
         REDIS_HOST=$(echo "$ENV_JSON" | jq -r '.REDIS_HOST // "localhost"')
         REDIS_PORT=$(echo "$ENV_JSON" | jq -r '.REDIS_PORT // "6379"')
         REDIS_HEALTH_RETRIES=$(echo "$ENV_JSON" | jq -r '.REDIS_HEALTH_CHECK_RETRIES // "10"')
@@ -100,10 +116,21 @@ runs:
         REDIS_HEALTH_TIMEOUT=$(echo "$ENV_JSON" | jq -r '.REDIS_HEALTH_CHECK_TIMEOUT // "5"')
         REDIS_TRUST_SERVICE_HEALTH=$(echo "$ENV_JSON" | jq -r '.REDIS_TRUST_SERVICE_HEALTH // "true"')
 
+        # The image settings are logged only when printable: an embedded newline could
+        # forge workflow commands. Validation below rejects such a value.
+        printable() {
+          if [[ "$1" =~ [[:cntrl:]] ]]; then
+            printf '%s' "<contains control characters>"
+          else
+            printf '%s' "${1:-<empty>}"
+          fi
+        }
+
         echo "📋 Initial Redis Configuration:"
         echo "   • ENABLE_REDIS_SERVICE: $REDIS_ENABLED"
         echo "   • REDIS_SERVICE_MODE: $REDIS_MODE"
-        echo "   • REDIS_VERSION: $REDIS_VERSION"
+        echo "   • REDIS_IMAGE: $(printable "$REDIS_IMAGE")"
+        echo "   • REDIS_VERSION (deprecated): $(printable "$REDIS_VERSION")"
         echo "   • REDIS_HOST: $REDIS_HOST"
         echo "   • REDIS_PORT: $REDIS_PORT"
         echo "   • REDIS_HEALTH_CHECK_RETRIES: $REDIS_HEALTH_RETRIES"
@@ -217,15 +244,71 @@ runs:
           exit 1
         fi
 
-        # Validate Redis version format (basic check)
-        if [[ -z "$REDIS_VERSION" ]]; then
-          echo "❌ ERROR: Redis version cannot be empty" >&2
-          exit 1
+        # --------------------------------------------------------------------
+        # Resolve and validate the Redis image
+        # --------------------------------------------------------------------
+        # REDIS_IMAGE wins. When it is empty, the deprecated REDIS_VERSION falls back to the
+        # floating redis:<REDIS_VERSION> tag; with neither set, the pinned default applies.
+        if [[ -n "$REDIS_IMAGE" ]]; then
+          IMAGE_SETTING="REDIS_IMAGE"
+          if [[ -n "$REDIS_VERSION" && "$REDIS_VERSION" != "$DEFAULT_REDIS_VERSION" ]]; then
+            echo "::warning title=REDIS_VERSION ignored::REDIS_VERSION ($(printable "$REDIS_VERSION")) is deprecated and ignored because REDIS_IMAGE is set. To run another Redis image, set REDIS_IMAGE in 90-project.env to a digest-pinned reference (redis:<tag>@sha256:<digest>) and remove REDIS_VERSION."
+          fi
+        elif [[ -n "$REDIS_VERSION" ]]; then
+          IMAGE_SETTING="REDIS_VERSION"
+          REDIS_IMAGE="redis:$REDIS_VERSION"
+        else
+          IMAGE_SETTING="default"
+          REDIS_IMAGE="$DEFAULT_REDIS_IMAGE"
+        fi
+
+        # invalid_image MESSAGE: fail when a job starts the Redis service; otherwise warn and
+        # use the default image, so the redis-image output is always a valid reference.
+        invalid_image() {
+          if [[ "$REDIS_ENABLED" == "true" ]]; then
+            echo "❌ ERROR: $1" >&2
+            exit 1
+          fi
+          echo "::warning title=Invalid Redis setting (unused)::$1. The Redis service is off, so GoFortress uses the default image instead; fix the setting before turning it on."
+          IMAGE_SETTING="default"
+          REDIS_IMAGE="$DEFAULT_REDIS_IMAGE"
+        }
+
+        # Image reference: [registry[:port]/]name[/name...][:tag][@sha256:<64 hex>], as
+        # configure-postgres accepts it. Control characters are checked first, without
+        # echoing the value: an embedded newline could forge outputs or workflow commands.
+        IMAGE_REGEX='^([A-Za-z0-9.-]+(:[0-9]+)?/)?[a-z0-9]+([._-]+[a-z0-9]+)*(/[a-z0-9]+([._-]+[a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[a-f0-9]{64})?$'
+        if [[ "$REDIS_IMAGE" =~ [[:cntrl:]] ]]; then
+          invalid_image "$IMAGE_SETTING must not contain control characters (newlines, tabs, ...)"
+        elif (( ${#REDIS_IMAGE} > MAX_IMAGE_LENGTH )) || [[ ! "$REDIS_IMAGE" =~ $IMAGE_REGEX ]]; then
+          invalid_image "Invalid Redis image from $IMAGE_SETTING: $REDIS_IMAGE (expected an image reference such as redis:<tag>@sha256:<digest>)"
+        fi
+
+        if [[ "$REDIS_IMAGE" != *@sha256:* ]]; then
+          if [[ "$IMAGE_SETTING" == "REDIS_VERSION" ]]; then
+            echo "::warning title=Unpinned Redis image::REDIS_IMAGE is empty, so the Redis image comes from the deprecated REDIS_VERSION: $REDIS_IMAGE has no @sha256: digest and can change between runs. Set REDIS_IMAGE to a digest-pinned reference, for example $DEFAULT_REDIS_IMAGE."
+          else
+            echo "::warning title=Unpinned Redis image::REDIS_IMAGE ($REDIS_IMAGE) has no @sha256: digest, so the image can change between runs. Pin it, for example $DEFAULT_REDIS_IMAGE."
+          fi
+        fi
+
+        # The image tag (redis-version output), for logs and summaries. A ":" before the last
+        # "/" belongs to a registry port, not a tag.
+        IMAGE_NAME="${REDIS_IMAGE%%@*}"
+        IMAGE_LAST_PART="${IMAGE_NAME##*/}"
+        if [[ "$IMAGE_LAST_PART" == *:* ]]; then
+          REDIS_IMAGE_TAG="${IMAGE_LAST_PART#*:}"
+        elif [[ "$REDIS_IMAGE" == *@sha256:* ]]; then
+          REDIS_IMAGE_DIGEST="${REDIS_IMAGE#*@}"
+          REDIS_IMAGE_TAG="${REDIS_IMAGE_DIGEST:0:19}"
+        else
+          REDIS_IMAGE_TAG="latest"
         fi
 
         # Set outputs
         echo "redis-enabled=$REDIS_ENABLED" >> $GITHUB_OUTPUT
-        echo "redis-version=$REDIS_VERSION" >> $GITHUB_OUTPUT
+        echo "redis-image=$REDIS_IMAGE" >> $GITHUB_OUTPUT
+        echo "redis-version=$REDIS_IMAGE_TAG" >> $GITHUB_OUTPUT
         echo "redis-host=$REDIS_HOST" >> $GITHUB_OUTPUT
         echo "redis-port=$REDIS_PORT" >> $GITHUB_OUTPUT
         echo "auto-detected=$AUTO_DETECTED" >> $GITHUB_OUTPUT
@@ -244,7 +327,8 @@ runs:
           echo "   • Service Mode: $REDIS_MODE"
           echo "   • Detection Method: $DETECTION_METHOD"
           echo "   • Auto-detected: $AUTO_DETECTED"
-          echo "   • Version: $REDIS_VERSION"
+          echo "   • Image: $REDIS_IMAGE (from $IMAGE_SETTING)"
+          echo "   • Version: $REDIS_IMAGE_TAG"
           echo "   • Host: $REDIS_HOST"
           echo "   • Port: $REDIS_PORT"
           echo "   • Health Check Retries: $REDIS_HEALTH_RETRIES"

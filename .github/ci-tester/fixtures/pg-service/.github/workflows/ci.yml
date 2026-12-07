@@ -125,9 +125,9 @@ jobs:
     services:
       postgres:
         # Exactly what fortress-test-matrix.yml and fortress-benchmarks.yml declare while
-        # ENABLE_POSTGRES_SERVICE=false: the digest-pinned busybox placeholder with its shell
-        # entrypoint and a container-port-only mapping, so Docker picks a free host port.
-        image: busybox@sha256:dc2d74b28e4cf8984fa52af1f39bc7c3d9c73760b41a74d629f5d11b1ab28616
+        # ENABLE_POSTGRES_SERVICE=false: the busybox placeholder, pinned by tag and digest, with
+        # its shell entrypoint and a container-port-only mapping, so Docker picks a free host port.
+        image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
         env:
           POSTGRES_DB: test
           POSTGRES_USER: test

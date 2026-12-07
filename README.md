@@ -667,9 +667,11 @@ REDIS_SERVICE_MODE=auto    # Auto-detect from go.mod
 REDIS_SERVICE_MODE=always  # Always start Redis
 REDIS_SERVICE_MODE=never   # Never start Redis (default)
 
-REDIS_VERSION=7-alpine     # Docker image version
-REDIS_PORT=6379            # Connection port
+REDIS_IMAGE=redis:<tag>@sha256:<digest>  # Image, pinned by tag and digest
+REDIS_PORT=6379                          # Connection port
 ```
+
+**Image**: the test, benchmark, and Guardian jobs start Redis from `REDIS_IMAGE`, which `20-redis.env` pins by tag and `@sha256:` digest; go-broadcast keeps that pin current on its release track (same major version and variant). To run another image, override `REDIS_IMAGE` in `90-project.env` with a digest-pinned reference, using the multi-platform index digest from `docker buildx imagetools inspect redis:<tag>`. Setup validates the reference, fails on an invalid one while Redis is on, and warns when it has no digest. `REDIS_VERSION` is deprecated: only when `REDIS_IMAGE` is empty does setup fall back to the floating `redis:<REDIS_VERSION>` tag, with a warning that it is not pinned; while `REDIS_IMAGE` is set, a `REDIS_VERSION` override is ignored with a warning. When Redis is off, the jobs run an idle busybox placeholder, also pinned by tag and digest, in its service slot.
 
 **Auto-detection** reads the `require` entries (single-line and block form, direct and `// indirect`) of every `go.mod` in the repository, including nested modules, and enables Redis when one of them is a known Redis client:
 - any module under `github.com/redis/` (e.g. `github.com/redis/go-redis/v9`, `github.com/redis/rueidis`)
@@ -703,7 +705,7 @@ MAGE_X_POSTGRES_EXTENSIONS=pgcrypto,citext      # Created before tests run
 MAGE_X_POSTGRES_INIT_SQL=testdata/schema.sql    # Run after the extensions
 ```
 
-When enabled, the test-matrix and benchmark jobs start a `postgres` service from `MAGE_X_POSTGRES_IMAGE` (one digest-pinned version, `postgres:18.7` by default; override the image to change it) with its data directory on tmpfs. A setup step runs `magex postgres:setup`, which waits for the server, creates the extensions, runs the init SQL, and exports the connection URL for the tests:
+When enabled, the test-matrix and benchmark jobs start a `postgres` service from `MAGE_X_POSTGRES_IMAGE` (one version, pinned by tag and digest in `20-postgres.env` and kept current by go-broadcast; override the image to change it) with its data directory on tmpfs. A setup step runs `magex postgres:setup`, which waits for the server, creates the extensions, runs the init SQL, and exports the connection URL for the tests:
 
 ```bash
 DATABASE_URL=postgres://test:test@127.0.0.1:5432/test?sslmode=disable

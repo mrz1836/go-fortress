@@ -53,3 +53,6 @@ node_modules/
 
 # Local environment overrides
 .github/env/99-local.env
+
+# Backups written next to each file the go-broadcast version updater rewrites
+.github/**/*.backup
