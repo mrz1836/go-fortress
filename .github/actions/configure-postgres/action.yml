@@ -300,30 +300,37 @@ runs:
           done
         fi
 
-        # The URL variable must be one magex can export (its ExportEnv rules): a variable
-        # name that the runner, git, the dynamic loader, cgo, the go command, magex itself,
-        # shells, language runtimes, proxies, and CA bundles do not read. Names compare
-        # case-insensitively.
+        # The URL variable must be one magex can export (its ExportEnv rules, as of MAGE-X
+        # v1.32.0): a variable name that the runner, git, the dynamic loader, cgo, the go
+        # command and C toolchain, magex itself, shells, language runtimes and package
+        # managers, proxies, and CA bundles do not read. Names compare case-insensitively;
+        # names such as GOOSE_DBSTRING (GO plus an underscore) stay allowed.
         url_env_reserved() {
           local upper
           upper=$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')
+          # The go command's settings: GO followed by letters and digits only (GOFLAGS, GOPROXY, ...)
+          if [[ "$upper" =~ ^GO[A-Z0-9]*$ || "$upper" == "GO_EXTLINK_ENABLED" ]]; then
+            return 0
+          fi
           case "$upper" in
-            GITHUB_* | RUNNER_* | ACTIONS_* | INPUT_* | STATE_* | GIT_* | LD_* | DYLD_* | CGO_* | MAGE_X_* | MAGEX_*)
+            GITHUB_* | RUNNER_* | ACTIONS_* | INPUT_* | STATE_* | GIT_* | LD_* | DYLD_* | CGO_* | MAGE_X_* | MAGEX_* | \
+              XDG_* | NPM_CONFIG_* | PIP_* | PYTHON* | PERL5*)
               return 0
               ;;
-            PATH | HOME | SHELL | IFS | ENV | BASH_ENV | PROMPT_COMMAND | PS4 | NODE_OPTIONS | PYTHONPATH | PYTHONSTARTUP | \
-              PERL5OPT | PERL5LIB | RUBYOPT | RUBYLIB | JAVA_TOOL_OPTIONS | _JAVA_OPTIONS | HTTP_PROXY | HTTPS_PROXY | \
-              ALL_PROXY | NO_PROXY | FTP_PROXY | SSL_CERT_FILE | SSL_CERT_DIR | CURL_CA_BUNDLE | REQUESTS_CA_BUNDLE | NODE_EXTRA_CA_CERTS)
+            PATH | HOME | SHELL | IFS | ENV | BASH_ENV | ZDOTDIR | PROMPT_COMMAND | PS4 | NODE_OPTIONS | RUBYOPT | RUBYLIB | \
+              JAVA_TOOL_OPTIONS | JDK_JAVA_OPTIONS | _JAVA_OPTIONS | DOTNET_STARTUP_HOOKS | GCONV_PATH | LESSOPEN | LESSCLOSE | \
+              CC | CXX | AR | PKG_CONFIG | GCCGO | \
+              HTTP_PROXY | HTTPS_PROXY | ALL_PROXY | NO_PROXY | FTP_PROXY | \
+              SSL_CERT_FILE | SSL_CERT_DIR | CURL_CA_BUNDLE | REQUESTS_CA_BUNDLE | NODE_EXTRA_CA_CERTS)
               return 0
               ;;
           esac
-          # The go command's settings: GO followed by letters and digits only (GOFLAGS, GOPROXY, ...)
-          [[ "$upper" =~ ^GO[A-Z0-9]*$ ]]
+          return 1
         }
         if (( ${#POSTGRES_URL_ENV} > 255 )) || [[ ! "$POSTGRES_URL_ENV" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
           invalid POSTGRES_URL_ENV "Invalid MAGE_X_POSTGRES_URL_ENV: $POSTGRES_URL_ENV (must match ^[A-Za-z_][A-Za-z0-9_]*$)"
         elif url_env_reserved "$POSTGRES_URL_ENV"; then
-          invalid POSTGRES_URL_ENV "Invalid MAGE_X_POSTGRES_URL_ENV: $POSTGRES_URL_ENV is a name magex reserves (GITHUB_*, RUNNER_*, GIT_*, CGO_*, MAGE_X_*, MAGEX_*, GO settings such as GOFLAGS, PATH, HOME, proxy and CA bundle variables, ...); use a name such as DATABASE_URL"
+          invalid POSTGRES_URL_ENV "Invalid MAGE_X_POSTGRES_URL_ENV: $POSTGRES_URL_ENV is a name magex reserves (GITHUB_*, RUNNER_*, GIT_*, CGO_*, MAGE_X_*, MAGEX_*, XDG_*, PYTHON*, go command settings such as GOFLAGS, CC, PATH, HOME, proxy and CA bundle variables, ...); use a name such as DATABASE_URL"
         fi
 
         # magex loads .github/env/*.env at startup and lets the files win, so a URL variable
