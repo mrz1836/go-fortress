@@ -13,7 +13,7 @@ These configuration files control everything from:
 - **Go version matrix** (test on multiple versions or just one)
 - **Runner selection** (Ubuntu or macOS, your wallet decides), with an optional separate runner for releases (`RELEASE_RUNNER`)
 - **Release publishing** (on by default; `ENABLE_RELEASE=false` runs every check on a `v*` tag but skips the release job, for a repository that publishes its releases with its own workflow)
-- **Feature toggles** (coverage, fuzzing, linting, race detection, benchmarks, and opt-in contract checks such as migration lint and apply checks)
+- **Feature toggles** (coverage, fuzzing, linting, race detection, benchmarks, and opt-in contract checks: migration lint and apply checks, and the OpenAPI breaking-change check and lint)
 - **Security tool versions** (gitleaks, nancy, govulncheck)
 - **Auto-merge behaviors** (how aggressive should the bots be?)
 - **PR management rules** (size labels, auto-assignment, welcome messages)

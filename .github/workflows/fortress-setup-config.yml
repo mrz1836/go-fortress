@@ -205,6 +205,12 @@ on:
       migration-apply-enabled:
         description: "Whether the migration apply check is enabled"
         value: ${{ jobs.setup-config.outputs.migration-apply-enabled }}
+      openapi-breaking-enabled:
+        description: "Whether the OpenAPI breaking-change check (oasdiff) and changelog are enabled"
+        value: ${{ jobs.setup-config.outputs.openapi-breaking-enabled }}
+      openapi-lint-enabled:
+        description: "Whether the OpenAPI lint (vacuum) is enabled"
+        value: ${{ jobs.setup-config.outputs.openapi-lint-enabled }}
       is-fork-pr:
         description: "Whether this is a fork PR (true/false)"
         value: ${{ jobs.setup-config.outputs.is-fork-pr }}
@@ -308,6 +314,8 @@ jobs:
       contract-checks-enabled: ${{ steps.contract-checks-config.outputs.contract-checks-enabled }}
       migration-lint-enabled: ${{ steps.contract-checks-config.outputs.migration-lint-enabled }}
       migration-apply-enabled: ${{ steps.contract-checks-config.outputs.migration-apply-enabled }}
+      openapi-breaking-enabled: ${{ steps.contract-checks-config.outputs.openapi-breaking-enabled }}
+      openapi-lint-enabled: ${{ steps.contract-checks-config.outputs.openapi-lint-enabled }}
       is-fork-pr: ${{ steps.fork-detection.outputs.is-fork-pr }}
       fork-security-mode: ${{ steps.fork-detection.outputs.fork-security-mode }}
       completion-report-enabled: ${{ steps.config.outputs.completion-report-enabled }}
@@ -878,17 +886,22 @@ jobs:
           # expression-interpolated. An unset switch (env file not synced yet) means off.
           MIGRATION_LINT="${ENABLE_MIGRATION_LINT:-false}"
           MIGRATION_APPLY="${ENABLE_MIGRATION_APPLY_CHECK:-false}"
+          OPENAPI_BREAKING="${ENABLE_OPENAPI_BREAKING_CHECK:-false}"
+          OPENAPI_LINT="${ENABLE_OPENAPI_LINT:-false}"
 
           for pair in \
             "ENABLE_MIGRATION_LINT=$MIGRATION_LINT" \
-            "ENABLE_MIGRATION_APPLY_CHECK=$MIGRATION_APPLY"; do
+            "ENABLE_MIGRATION_APPLY_CHECK=$MIGRATION_APPLY" \
+            "ENABLE_OPENAPI_BREAKING_CHECK=$OPENAPI_BREAKING" \
+            "ENABLE_OPENAPI_LINT=$OPENAPI_LINT"; do
             if [[ "${pair#*=}" != "true" && "${pair#*=}" != "false" ]]; then
               fail "${pair%%=*} must be true or false (got: ${pair#*=})"
             fi
           done
 
           CONTRACT_CHECKS=false
-          if [[ "$MIGRATION_LINT" == "true" || "$MIGRATION_APPLY" == "true" ]]; then
+          if [[ "$MIGRATION_LINT" == "true" || "$MIGRATION_APPLY" == "true" ||
+            "$OPENAPI_BREAKING" == "true" || "$OPENAPI_LINT" == "true" ]]; then
             CONTRACT_CHECKS=true
           fi
 
@@ -901,7 +914,7 @@ jobs:
           if [[ "$CONTRACT_CHECKS" == "true" && "${MAGE_X_USE_LOCAL:-false}" != "true" && "$MAGEX_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             OLDEST=$(printf '%s\n%s\n' "${MIN_MAGEX_VERSION#v}" "${MAGEX_VERSION#v}" | sort -V | head -n 1)
             if [[ "$OLDEST" != "${MIN_MAGEX_VERSION#v}" ]]; then
-              fail "The contract checks need MAGE-X $MIN_MAGEX_VERSION or newer (magex migrations:*); MAGE_X_VERSION is $MAGEX_VERSION"
+              fail "The contract checks need MAGE-X $MIN_MAGEX_VERSION or newer (magex migrations:*, openapi:*); MAGE_X_VERSION is $MAGEX_VERSION"
             fi
           fi
 
@@ -923,11 +936,15 @@ jobs:
             echo "contract-checks-enabled=$CONTRACT_CHECKS"
             echo "migration-lint-enabled=$MIGRATION_LINT"
             echo "migration-apply-enabled=$MIGRATION_APPLY"
+            echo "openapi-breaking-enabled=$OPENAPI_BREAKING"
+            echo "openapi-lint-enabled=$OPENAPI_LINT"
           } >> "$GITHUB_OUTPUT"
 
           echo "📋 Contract checks:"
           echo "   • Migration lint (ENABLE_MIGRATION_LINT): $MIGRATION_LINT"
           echo "   • Migration apply check (ENABLE_MIGRATION_APPLY_CHECK): $MIGRATION_APPLY"
+          echo "   • OpenAPI breaking-change check (ENABLE_OPENAPI_BREAKING_CHECK): $OPENAPI_BREAKING"
+          echo "   • OpenAPI lint (ENABLE_OPENAPI_LINT): $OPENAPI_LINT"
           if [[ "$CONTRACT_CHECKS" == "true" ]]; then
             echo "✅ The contract-checks job will run"
           else
@@ -1064,6 +1081,8 @@ jobs:
           POSTGRES_IMAGE: ${{ steps.postgres-config.outputs.postgres-image }}
           MIGRATION_LINT_ENABLED: ${{ steps.contract-checks-config.outputs.migration-lint-enabled }}
           MIGRATION_APPLY_ENABLED: ${{ steps.contract-checks-config.outputs.migration-apply-enabled }}
+          OPENAPI_BREAKING_ENABLED: ${{ steps.contract-checks-config.outputs.openapi-breaking-enabled }}
+          OPENAPI_LINT_ENABLED: ${{ steps.contract-checks-config.outputs.openapi-lint-enabled }}
         run: |
           MATRIX_JSON='${{ steps.matrix.outputs.matrix }}'
           MATRIX_COUNT=$(echo "$MATRIX_JSON" | jq '.include | length')
@@ -1117,6 +1136,16 @@ jobs:
             echo "| **Migration Apply Check** | ✅ | Fresh, upgrade from latest tag, schema comparison; contract checks job |" >> $GITHUB_STEP_SUMMARY
           else
             echo "| **Migration Apply Check** | ❌ | Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          if [[ "$OPENAPI_BREAKING_ENABLED" == "true" ]]; then
+            echo "| **OpenAPI Breaking Check** | ✅ | oasdiff + changelog, contract checks job |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **OpenAPI Breaking Check** | ❌ | Skipped |" >> $GITHUB_STEP_SUMMARY
+          fi
+          if [[ "$OPENAPI_LINT_ENABLED" == "true" ]]; then
+            echo "| **OpenAPI Lint** | ✅ | vacuum, contract checks job |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **OpenAPI Lint** | ❌ | Skipped |" >> $GITHUB_STEP_SUMMARY
           fi
           # Go docs are published by the release job, so ENABLE_RELEASE=false skips them too
           if [[ "${{ env.ENABLE_GODOCS_PUBLISHING }}" != "true" ]]; then
