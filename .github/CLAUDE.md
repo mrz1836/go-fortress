@@ -103,7 +103,7 @@ REDIS_TRUST_SERVICE_HEALTH=true
 
 # PostgreSQL Service (20-postgres.env; needs MAGE-X v1.32.0+ and Linux runners)
 ENABLE_POSTGRES_SERVICE=false
-MAGE_X_POSTGRES_IMAGE=postgres:18.7@sha256:...  # One digest-pinned version
+MAGE_X_POSTGRES_IMAGE=postgres:<tag>@sha256:<digest>  # One version, pinned; go-broadcast keeps it current
 MAGE_X_POSTGRES_EXTENSIONS=                     # e.g. pgcrypto,uuid-ossp
 MAGE_X_POSTGRES_INIT_SQL=                       # e.g. testdata/schema.sql
 MAGE_X_POSTGRES_URL_ENV=DATABASE_URL            # Receives the connection URL

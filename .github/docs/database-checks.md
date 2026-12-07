@@ -98,7 +98,7 @@ When no job starts PostgreSQL, an invalid PostgreSQL setting only produces a war
 
 With `ENABLE_POSTGRES_SERVICE=true`, the `test-go` and `benchmark-go` jobs declare a `postgres` service container:
 
-- the image from `MAGE_X_POSTGRES_IMAGE` (`postgres:18.7` pinned by digest, by default);
+- the image from `MAGE_X_POSTGRES_IMAGE` (pinned by tag and digest, by default);
 - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, and `POSTGRES_INITDB_ARGS` from the settings;
 - a `pg_isready -h 127.0.0.1` health check over TCP, with the configured interval, timeout, and retries (whole seconds or Go durations, passed to Docker with a unit);
 - the data directory on tmpfs (`/var/lib/postgresql`), so nothing is written to disk;
@@ -511,12 +511,12 @@ A pull request that changes only Markdown files or files under `docs/` is treate
 
 ### Bumping pinned versions
 
-Override the pins in `90-project.env`. The tool cache keys include the pins, so CI installs the new version once and caches it again.
+go-broadcast's version updater keeps the default pins current: the squawk version with its five digests, oasdiff, vacuum, and the PostgreSQL image (moved to the newest tag on its track, with that tag's digest). It rewrites every copy of a pinned digest or image reference under `.github/`, this guide included. To run other versions in one repository, override the pins in `90-project.env`. The tool cache keys include the pins, so CI installs the new version once and caches it again.
 
 - **squawk**: change `MAGE_X_SQUAWK_VERSION` and all five `MAGE_X_SQUAWK_SHA256_*` digests together; a version without its digest fails with the name of the missing variable. GitHub publishes each release asset's digest:
 
   ```bash
-  gh api repos/sbdchd/squawk/releases/tags/v2.74.0 --jq '.assets[] | "\(.name) \(.digest)"'
+  gh api repos/sbdchd/squawk/releases/tags/vX.Y.Z --jq '.assets[] | "\(.name) \(.digest)"'
   ```
 
   | Release asset            | Setting                              |
@@ -532,7 +532,7 @@ Override the pins in `90-project.env`. The tool cache keys include the pins, so 
 - **PostgreSQL image**: change the tag and the digest of `MAGE_X_POSTGRES_IMAGE` together, using the multi-platform index digest so it works on amd64 and arm64 runners:
 
   ```bash
-  docker buildx imagetools inspect postgres:18.7    # the Digest: line
+  docker buildx imagetools inspect postgres:<tag>    # the Digest: line
   ```
 
   `MAGE_X_SQUAWK_PG_VERSION` follows the image tag unless you set it. The CI service puts tmpfs on `/var/lib/postgresql`, where PostgreSQL 18 and newer images keep their data; older images keep it in the `/var/lib/postgresql/data` volume instead.
@@ -579,14 +579,14 @@ Every setting the four env files define, with its default, plus `MAGE_X_MIGRATE_
 | `ENABLE_MIGRATION_APPLY_CHECK`       | `false`                                                            | Run `magex migrations:apply` in the contract checks. Needs `MAGE_X_MIGRATE_COMMAND` and a Linux `PRIMARY_RUNNER`.                                                             |
 | `MAGE_X_MIGRATION_PATHS`             | `db/migrations/**/*.sql`                                           | Comma-separated globs of the migration files, relative to the repository root; `**` spans directories. Globs that match no file fail the lint.                               |
 | `MAGE_X_MIGRATION_LINT_CHANGED_ONLY` | `true`                                                             | Lint only the migrations added or modified since the base; `false` lints every file.                                                                                          |
-| `MAGE_X_SQUAWK_VERSION`              | `v2.74.0`                                                          | squawk release, exact `vX.Y.Z`. Change it together with the five digests.                                                                                                    |
+| `MAGE_X_SQUAWK_VERSION`              | Pinned in `10-migrations.env`                                      | squawk release, exact `vX.Y.Z`. Kept current by go-broadcast together with the five digests; an override changes all six.                                                    |
 | `MAGE_X_SQUAWK_SHA256_LINUX_AMD64`   | `62e2df12169cfdc77bb5f151261cdce419db9b72c49816d6fbcc421314bf1083` | SHA-256 of `squawk-linux-x64`.                                                                                                                                                |
 | `MAGE_X_SQUAWK_SHA256_LINUX_ARM64`   | `89aacf30e03ab578b4c750a111fbfc9eb9077ea5a485b22cc5d8f8be03aa815d` | SHA-256 of `squawk-linux-arm64`.                                                                                                                                              |
 | `MAGE_X_SQUAWK_SHA256_DARWIN_AMD64`  | `3f296928f6e33b1c0384fa5e34600b6e35f3f571d336b15e040dd50305d15fd7` | SHA-256 of `squawk-darwin-x64`.                                                                                                                                               |
 | `MAGE_X_SQUAWK_SHA256_DARWIN_ARM64`  | `026890261715b55cd5bbc591ce763b485d72fff5252a5bf2bd035b9f8ea54f09` | SHA-256 of `squawk-darwin-arm64`.                                                                                                                                             |
 | `MAGE_X_SQUAWK_SHA256_WINDOWS_AMD64` | `70af7e77b585c5bceff9aa3d96725779f78f3c85345087134bba5d7201e3bb1b` | SHA-256 of `squawk-windows-x64.exe`.                                                                                                                                          |
 | `MAGE_X_SQUAWK_CONFIG`               | (none: squawk finds `.squawk.toml`)                                | squawk config file, relative to the repository root or absolute. A missing file is an error.                                                                                 |
-| `MAGE_X_SQUAWK_PG_VERSION`           | (none: see meaning)                                                | PostgreSQL version squawk lints for, e.g. `18.7`. Empty: `pg_version` from the squawk config, else the `MAGE_X_POSTGRES_IMAGE` tag (`18.7`), else no version, with a warning. |
+| `MAGE_X_SQUAWK_PG_VERSION`           | (none: see meaning)                                                | PostgreSQL version squawk lints for, e.g. `17`. Empty: `pg_version` from the squawk config, else the version in the `MAGE_X_POSTGRES_IMAGE` tag, else none, with a warning.  |
 | `MAGE_X_MIGRATE_COMMAND`             | (none; required by the apply check)                                | Command that applies every pending migration to the URL in `MAGE_X_POSTGRES_URL_ENV`. Runs without a shell; `$NAME` and `${NAME}` expand when it runs.                      |
 | `MAGE_X_MIGRATE_BASE_REF`            | (none: the latest release tag)                                     | Branch, tag, or commit the upgrade phase starts from. Empty: the highest `vX.Y.Z` tag reachable from the base, ignoring a tag on `HEAD`.                                     |
 | `MAGE_X_MIGRATE_TIMEOUT`             | `10m`                                                              | Time limit of each run of the command: a Go duration or whole seconds.                                                                                                        |
@@ -605,8 +605,8 @@ Every setting the four env files define, with its default, plus `MAGE_X_MIGRATE_
 | `MAGE_X_OPENAPI_ALLOW_BREAKING_ON_MAJOR`        | `true`                                      | Allow breaking changes when `info.version` gains a major version. Two-digit-year calendar versions (`24.11.0`) count as semantic versions.           |
 | `MAGE_X_OPENAPI_ALLOW_BREAKING_ON_PATH_VERSION` | `true`                                      | Allow breaking changes on a versioned path when its family gains a higher `/vN` version.                                                              |
 | `MAGE_X_OPENAPI_IGNORE_FILE`                    | (none: `.oasdiff-ignore` when it exists)    | oasdiff ignore file of accepted breaking changes, inside the repository. A missing file, a symlink, or a path outside the repository is an error.    |
-| `MAGE_X_OASDIFF_VERSION`                        | `v1.42.0`                                   | oasdiff module version, exact `vX.Y.Z`, installed with `go install`.                                                                                  |
-| `MAGE_X_VACUUM_VERSION`                         | `v0.43.0`                                   | vacuum module version, exact `vX.Y.Z`, installed with `go install`.                                                                                   |
+| `MAGE_X_OASDIFF_VERSION`                        | Pinned in `10-openapi.env`                  | oasdiff module version, exact `vX.Y.Z`, installed with `go install`. Kept current by go-broadcast.                                                    |
+| `MAGE_X_VACUUM_VERSION`                         | Pinned in `10-openapi.env`                  | vacuum module version, exact `vX.Y.Z`, installed with `go install`. Kept current by go-broadcast.                                                     |
 | `MAGE_X_OPENAPI_LINT_RULESET`                   | (none: `.vacuum.yaml` or `.spectral.yaml`)  | vacuum or Spectral ruleset inside the repository, read at `HEAD`; it must enable at least one rule. Empty: a default ruleset file when one exists, else vacuum's recommended rules. |
 | `MAGE_X_OPENAPI_LINT_FAIL_SEVERITY`             | `error`                                     | Lowest vacuum severity that fails the lint: `error`, `warn`, `info`, `hint`, or `none` (report only).                                                 |
 
