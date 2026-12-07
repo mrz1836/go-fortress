@@ -1,6 +1,8 @@
 package scenarios_test
 
 import (
+	"os"
+	"regexp"
 	"testing"
 	"time"
 
@@ -16,6 +18,13 @@ import (
 const (
 	// pgServiceWorkflow is the pg-service fixture workflow, relative to this package.
 	pgServiceWorkflow = "../../.github/ci-tester/fixtures/pg-service/.github/workflows/ci.yml"
+
+	// Files that pin the PostgreSQL image or the busybox placeholder, relative to this package.
+	postgresEnvFile         = "../../.github/env/20-postgres.env"
+	configurePostgresAction = "../../.github/actions/configure-postgres/action.yml"
+	testMatrixWorkflow      = "../../.github/workflows/fortress-test-matrix.yml"
+	benchmarksWorkflow      = "../../.github/workflows/fortress-benchmarks.yml"
+	guardianWorkflow        = "../../.github/workflows/fortress-guardian.yml"
 
 	// Representative `go test -v` output (as act prints it) for each pg-service job.
 	pgServiceOnOutput = `[CI/Database (service on)]   | === RUN   TestDatabase
@@ -95,4 +104,60 @@ func TestDatabaseScenarios_Validate(t *testing.T) {
 			assert.Equal(t, tt.want, status)
 		})
 	}
+}
+
+// TestServiceImagePinsMatch verifies that the digest-pinned images stay in sync
+// across the files that repeat them: the PostgreSQL image in 20-postgres.env,
+// the configure-postgres default, and the fixtures that run the service; and the
+// busybox placeholder in every service slot (Redis and PostgreSQL) of the test,
+// benchmark, and Guardian workflows and the pg-service fixture. A bump that
+// misses one file would otherwise leave Guardian testing a different image.
+func TestServiceImagePinsMatch(t *testing.T) {
+	t.Parallel()
+
+	postgresPin := regexp.MustCompile(`postgres:[0-9][0-9.]*@sha256:[0-9a-f]{64}`)
+	busyboxPin := regexp.MustCompile(`busybox@sha256:[0-9a-f]{64}`)
+
+	read := func(t *testing.T, path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path) //nolint:gosec // G304: fixed paths inside this repository
+		require.NoError(t, err)
+		return string(data)
+	}
+
+	t.Run("postgres image", func(t *testing.T) {
+		t.Parallel()
+
+		match := regexp.MustCompile(`(?m)^MAGE_X_POSTGRES_IMAGE=(\S+)$`).FindStringSubmatch(read(t, postgresEnvFile))
+		require.Len(t, match, 2, "20-postgres.env must set MAGE_X_POSTGRES_IMAGE")
+		want := match[1]
+		require.Regexp(t, `^`+postgresPin.String()+`$`, want, "the default image must be pinned by digest")
+
+		assert.Contains(t, read(t, configurePostgresAction), `DEFAULT_POSTGRES_IMAGE="`+want+`"`,
+			"configure-postgres must default to the 20-postgres.env image")
+
+		for _, path := range []string{configurePostgresAction, pgServiceWorkflow, migrationsApplyWorkflow} {
+			pins := postgresPin.FindAllString(read(t, path), -1)
+			require.NotEmpty(t, pins, "%s pins no PostgreSQL image", path)
+			for _, pin := range pins {
+				assert.Equal(t, want, pin, "%s pins a different PostgreSQL image", path)
+			}
+		}
+	})
+
+	t.Run("busybox placeholder", func(t *testing.T) {
+		t.Parallel()
+
+		// The reference is the Redis placeholder, the first busybox in the test matrix.
+		reference := busyboxPin.FindString(read(t, testMatrixWorkflow))
+		require.NotEmpty(t, reference, "fortress-test-matrix.yml pins no busybox placeholder")
+
+		for _, path := range []string{testMatrixWorkflow, benchmarksWorkflow, guardianWorkflow, pgServiceWorkflow} {
+			pins := busyboxPin.FindAllString(read(t, path), -1)
+			require.NotEmpty(t, pins, "%s pins no busybox placeholder", path)
+			for _, pin := range pins {
+				assert.Equal(t, reference, pin, "%s pins a different busybox placeholder", path)
+			}
+		}
+	})
 }
