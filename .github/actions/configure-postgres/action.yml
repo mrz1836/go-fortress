@@ -238,6 +238,12 @@ runs:
           fail "Invalid MAGE_X_POSTGRES_URL_ENV: $POSTGRES_URL_ENV (must match ^[A-Za-z_][A-Za-z0-9_]*$)"
         fi
 
+        # magex loads .github/env/*.env at startup and lets the files win, so a URL variable
+        # defined there would replace the URL postgres:setup exports in every later magex step.
+        if [[ "$POSTGRES_ENABLED" == "true" ]] && jq -e --arg key "$POSTGRES_URL_ENV" 'has($key)' <<< "$ENV_JSON" >/dev/null; then
+          echo "::warning title=PostgreSQL URL variable defined in env files::$POSTGRES_URL_ENV is set in .github/env, so magex would use that value instead of the URL magex postgres:setup exports. Remove it from the env files."
+        fi
+
         # Whole seconds, like the REDIS_HEALTH_CHECK_* settings (the workflows add the "s").
         for pair in \
           "MAGE_X_POSTGRES_HEALTH_RETRIES=$POSTGRES_HEALTH_RETRIES" \
