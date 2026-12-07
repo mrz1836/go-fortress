@@ -237,10 +237,10 @@ runs:
         # Image reference: [registry[:port]/]name[/name...][:tag][@sha256:<64 hex>]
         IMAGE_REGEX='^([A-Za-z0-9.-]+(:[0-9]+)?/)?[a-z0-9]+([._-]+[a-z0-9]+)*(/[a-z0-9]+([._-]+[a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[a-f0-9]{64})?$'
         if (( ${#POSTGRES_IMAGE} > MAX_IMAGE_LENGTH )) || [[ ! "$POSTGRES_IMAGE" =~ $IMAGE_REGEX ]]; then
-          invalid POSTGRES_IMAGE "Invalid MAGE_X_POSTGRES_IMAGE: $POSTGRES_IMAGE (expected an image reference such as postgres:18.7@sha256:<digest>)"
+          invalid POSTGRES_IMAGE "Invalid MAGE_X_POSTGRES_IMAGE: $POSTGRES_IMAGE (expected an image reference such as postgres:<tag>@sha256:<digest>)"
         fi
         if [[ "$POSTGRES_IMAGE" != *@sha256:* ]]; then
-          echo "::warning title=Unpinned PostgreSQL image::MAGE_X_POSTGRES_IMAGE ($POSTGRES_IMAGE) has no @sha256: digest, so the image can change between runs. Pin it, for example postgres:18.7@sha256:<digest>."
+          echo "::warning title=Unpinned PostgreSQL image::MAGE_X_POSTGRES_IMAGE ($POSTGRES_IMAGE) has no @sha256: digest, so the image can change between runs. Pin it, for example $DEFAULT_POSTGRES_IMAGE."
         fi
 
         # Database and user names, as magex accepts them: letters, digits, "_", and "-",
