@@ -8,9 +8,10 @@
 #    commit 1, tag v0.1.0: go.mod, go.sum, cmd/migrate, migrations/release/*.sql
 #    commit 2 (HEAD):      migrations/<head set>/*.sql
 #
-#  (migrations land in db/migrations/, where cmd/migrate reads them). With no
-#  MAGE_X_MIGRATE_BASE_REF set, `magex migrations:apply` upgrades from v0.1.0, the
-#  latest release tag.
+#  (migrations land in db/migrations/, where cmd/migrate reads them). A head set adds
+#  new migrations, or, with a file name that v0.1.0 already has, edits a released one.
+#  With no MAGE_X_MIGRATE_BASE_REF set, `magex migrations:apply` upgrades from v0.1.0,
+#  the latest release tag below HEAD.
 #
 #  Usage: bash build-repo.sh "<head set>"
 #
@@ -55,7 +56,7 @@ commit_all "Release v0.1.0"
 git -C "$repo_dir" -c tag.gpgSign=false tag --annotate v0.1.0 --message "v0.1.0"
 
 copy_set "$1"
-commit_all "Add the next migration"
+commit_all "Change the migrations after v0.1.0"
 
 echo "Built $repo_dir: v0.1.0 at $(git -C "$repo_dir" rev-parse --short=12 v0.1.0^{commit}), HEAD at $(git -C "$repo_dir" rev-parse --short=12 HEAD)"
 echo "REPO_DIR=$repo_dir" >> "$GITHUB_ENV"

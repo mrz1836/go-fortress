@@ -4,13 +4,14 @@ import "time"
 
 // Contract scenarios test the opt-in checks of the contract-checks workflow:
 // migration lint (magex migrations:lint, squawk) and the migration apply check
-// (magex migrations:apply against a PostgreSQL service).
+// (magex migrations:apply against a PostgreSQL service: fresh, upgrade, and schema
+// comparison phases).
 
 const (
 	// migrationsLintFixture holds the migrations-lint fixture shared by MIG-001 to MIG-003.
 	migrationsLintFixture = ".github/ci-tester/fixtures/migrations-lint"
 
-	// migrationsApplyFixture holds the migrations-apply fixture shared by MIG-004 and MIG-005.
+	// migrationsApplyFixture holds the migrations-apply fixture shared by MIG-004 to MIG-006.
 	migrationsApplyFixture = ".github/ci-tester/fixtures/migrations-apply"
 
 	// contractsTimeout covers a cold start: downloading Go, building magex from
@@ -31,9 +32,14 @@ const (
 	ruleColumnType       = `error: \[squawk/changing-column-type\]`
 
 	// magex migrations:apply output and the fixture runner's (cmd/migrate) lines.
-	applyFreshHeading   = `migrations:apply: === fresh: .* \(magex_migrate_fresh\) ===`
-	applyUpgradeHeading = `migrations:apply: === upgrade from v0\.1\.0: .* \(magex_migrate_upgrade\) ===`
-	migrateApplied0002  = `migrate: applied 0002_add_widget_color\.sql`
+	applyFreshHeading    = `migrations:apply: === fresh: .* \(magex_migrate_fresh\) ===`
+	applyFreshPassed     = `migrations:apply: fresh passed in`
+	applyUpgradeHeading  = `migrations:apply: === upgrade from v0\.1\.0: .* \(magex_migrate_upgrade\) ===`
+	applyUpgradePassed   = `migrations:apply: upgrade from v0\.1\.0 passed in`
+	applySchemaHeading   = `migrations:apply: === schema comparison: .* ===`
+	applySchemaSkipped   = `skipping the schema comparison`
+	migrateApplied0002   = `migrate: applied 0002_add_widget_color\.sql`
+	migrateAlreadyHas001 = `migrate: already applied 0001_create_widgets\.sql`
 
 	tagContracts  = "contracts"
 	tagMigrations = "migrations"
@@ -104,11 +110,12 @@ func registerContractScenarios(r *Registry) {
 		Tags:    []string{tagContracts, tagMigrations, "squawk", tagSlow},
 	})
 
-	// MIG-004: migrations apply on a fresh database and as an upgrade from v0.1.0
+	// MIG-004: migrations apply on a fresh database and as an upgrade from v0.1.0, and
+	// the two schemas match (pg_dump runs in the service container)
 	r.Register(&Scenario{
 		ID:          "MIG-004",
 		Category:    CategoryTooling,
-		Description: "Migration apply check passes on a fresh database and an upgrade from the latest tag",
+		Description: "Migration apply check passes fresh, upgrade from the latest tag, and schema comparison",
 		FixturePath: migrationsApplyFixture,
 		Workflow:    workflowCI,
 		Job:         "fresh-and-upgrade",
@@ -116,15 +123,18 @@ func registerContractScenarios(r *Registry) {
 			Status: StatusSuccess,
 			LogPatterns: []string{
 				applyFreshHeading,
-				`migrations:apply: fresh passed in`,
+				applyFreshPassed,
 				applyUpgradeHeading,
 				// HEAD's runner finds v0.1.0's migration applied, then applies the new one.
-				`migrate: already applied 0001_create_widgets\.sql`,
+				migrateAlreadyHas001,
 				migrateApplied0002,
-				`migrations:apply: upgrade from v0\.1\.0 passed in`,
+				applyUpgradePassed,
+				applySchemaHeading,
+				`migrations:apply: schema comparison passed in`,
 				`migrations:apply: dropped scratch database\(s\) magex_migrate_fresh, magex_migrate_upgrade`,
 			},
-			ExcludePatterns: []string{`SQLSTATE`, `no release tag found`},
+			// Neither phase may be skipped: no tag found, or pg_dump unavailable.
+			ExcludePatterns: []string{`SQLSTATE`, `no release tag found`, applySchemaSkipped},
 		},
 		Timeout: contractsTimeout,
 		Tags:    []string{tagContracts, tagMigrations, "postgres", tagSlow},
@@ -144,9 +154,37 @@ func registerContractScenarios(r *Registry) {
 				applyFreshHeading,
 				`apply 0002_add_widget_color\.sql: ERROR: syntax error at or near "DEFALT" \(SQLSTATE 42601\)`,
 				`migrations:apply: upgrade +not run`,
-				`Error: migrations:apply: migration check failed: fresh failed while running MAGE_X_MIGRATE_COMMAND`,
+				`migrations:apply: schema comparison +not run`,
+				`Error: migrations:apply: fresh failed while running MAGE_X_MIGRATE_COMMAND: exit status 1`,
 			},
 			ExcludePatterns: []string{migrateApplied0002},
+		},
+		Timeout: contractsTimeout,
+		Tags:    []string{tagContracts, tagMigrations, "postgres", tagSlow},
+	})
+
+	// MIG-006: an edit to the migration released in v0.1.0 passes fresh and upgrade but
+	// fails the schema comparison
+	r.Register(&Scenario{
+		ID:          "MIG-006",
+		Category:    CategoryTooling,
+		Description: "Migration apply check fails when a released migration was edited (schemas differ)",
+		FixturePath: migrationsApplyFixture,
+		Workflow:    workflowCI,
+		Job:         "edited-release",
+		Expected: ExpectedResult{
+			Status: StatusFailure,
+			LogPatterns: []string{
+				applyFreshPassed,
+				// The upgraded database recorded the released file, so HEAD's edit never runs.
+				migrateAlreadyHas001,
+				applyUpgradePassed,
+				applySchemaHeading,
+				// The diff names the column only the fresh database has.
+				`-\s+description text,`,
+				`Error: migrations:apply: schema comparison failed: fresh and upgraded schemas differ`,
+			},
+			ExcludePatterns: []string{`SQLSTATE`, applySchemaSkipped},
 		},
 		Timeout: contractsTimeout,
 		Tags:    []string{tagContracts, tagMigrations, "postgres", tagSlow},
