@@ -1,0 +1,59 @@
+openapi: 3.0.3
+info:
+  title: Users API
+  description: Guardian fixture spec for the openapi-contract scenarios (a pre-1.0 release that breaks the User response).
+  version: 0.4.0
+  contact:
+    name: Guardian Fixture
+    email: guardian-fixture@example.invalid
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: https://users.api.invalid
+tags:
+  - name: users
+    description: User accounts.
+paths:
+  /v1/users/{id}:
+    get:
+      operationId: getUser
+      summary: Get a user
+      description: Returns the user with the given ID.
+      tags:
+        - users
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The user ID.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "404":
+          description: No user has this ID.
+components:
+  schemas:
+    # The same breaking changes as users-v1-breaking.yaml (email removed, id now an
+    # integer), on an API that is still below 1.0.0 (0.3.0 -> 0.4.0, no major bump).
+    User:
+      type: object
+      description: A user account.
+      required:
+        - id
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: The unique identifier of the user.
+          example: 42
+        name:
+          type: string
+          description: The display name of the user.
+          example: Ada

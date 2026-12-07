@@ -128,10 +128,63 @@ const (
 [CI/Migration apply (edited released migration)]   ⚙  ::MAGEX_EOF_c76ec0e2995300de473ec1435e608e85::
 [CI/Migration apply (edited released migration)]   | migrations:apply: schema comparison failed: fresh and upgraded schemas differ: a released migration was probably edited, which the upgrade does not apply (see the diff above) (after 187ms)
 [CI/Migration apply (edited released migration)]   | ❌ Error: migrations:apply: schema comparison failed: fresh and upgraded schemas differ: a released migration was probably edited, which the upgrade does not apply (see the diff above)`
+
+	openapiContractFixture  = ".github/ci-tester/fixtures/openapi-contract"
+	openapiContractWorkflow = "../../" + openapiContractFixture + "/.github/workflows/ci.yml"
+
+	// Output of each openapi-contract job as act printed it (magex at mage-x ebdda23,
+	// oasdiff v1.42.0, vacuum v0.43.0), trimmed to the lines the scenarios look at.
+	// The messages hold backticks, so these are interpreted string literals.
+	oasBreakingOutput = "[CI/OpenAPI breaking (not allowed)]   | 00:07:47 [INFO] Checking OpenAPI specs for breaking changes since b5af53c42062 (b5af53c420624ef38ac271e7cc2d92d9ff38c094 via MAGE_X_BASE_REF)\n" +
+		"[CI/OpenAPI breaking (not allowed)]   ❗  ::error file=api/openapi.yaml,line=52,col=11,title=response-property-type-changed::GET /v1/users/{id}: the `id` response's property `type/format` changed from `string` to `integer/int64` for status `200`\n" +
+		"[CI/OpenAPI breaking (not allowed)]   ❗  ::error file=api/openapi.yaml,title=response-required-property-removed::GET /v1/users/{id}: removed the required property `email` from the response with the `200` status\n" +
+		oasBreakingErrorLine + "\n" +
+		"[CI/OpenAPI breaking (not allowed)]   | 00:07:48 [INFO] Building the OpenAPI changelog since b5af53c42062 (b5af53c420624ef38ac271e7cc2d92d9ff38c094 via MAGE_X_BASE_REF)\n" +
+		"[CI/OpenAPI breaking (not allowed)]   | ✅ Wrote the OpenAPI changelog to the job summary"
+	oasBreakingErrorLine = "[CI/OpenAPI breaking (not allowed)]   | ❌ Error: breaking OpenAPI changes are not allowed: 2 breaking changes are not allowed in api/openapi.yaml (see the annotations above; allow rules are described in docs/CONFIGURATION.md)"
+	// oasBreakingNoChangelogOutput failed the same way, but the changelog step never ran.
+	oasBreakingNoChangelogOutput = "[CI/OpenAPI breaking (not allowed)]   ❗  ::error file=api/openapi.yaml,line=52,col=11,title=response-property-type-changed::GET /v1/users/{id}: the `id` response's property `type/format` changed from `string` to `integer/int64` for status `200`\n" +
+		"[CI/OpenAPI breaking (not allowed)]   ❗  ::error file=api/openapi.yaml,title=response-required-property-removed::GET /v1/users/{id}: removed the required property `email` from the response with the `200` status\n" +
+		oasBreakingErrorLine
+	oasMajorOutput = "[CI/OpenAPI breaking (major version bump)]   | 00:13:16 [INFO] Checking OpenAPI specs for breaking changes since d8b6a65c7be7 (d8b6a65c7be7b39d5c41a3dfa21e5a04264cc3e8 via MAGE_X_BASE_REF)\n" +
+		"[CI/OpenAPI breaking (major version bump)]   🚧  ::warning file=api/openapi.yaml,line=52,col=11,title=response-property-type-changed::GET /v1/users/{id}: the `id` response's property `type/format` changed from `string` to `integer/int64` for status `200` [allowed by major version bump (1.4.0 -> 2.0.0)]\n" +
+		"[CI/OpenAPI breaking (major version bump)]   🚧  ::warning file=api/openapi.yaml,title=response-required-property-removed::GET /v1/users/{id}: removed the required property `email` from the response with the `200` status [allowed by major version bump (1.4.0 -> 2.0.0)]\n" +
+		"[CI/OpenAPI breaking (major version bump)]   | ✅ No blocking OpenAPI breaking changes in 1 spec (2 allowed, 0 warning-level)"
+	// oasMajorAndPathOutput is allowed by a second rule as well, which OAS-002 must reject.
+	oasMajorAndPathOutput = "[CI/OpenAPI breaking (major version bump)]   🚧  ::warning file=api/openapi.yaml,line=52,col=11,title=response-property-type-changed::GET /v1/users/{id}: the `id` response's property `type/format` changed from `string` to `integer/int64` for status `200` [allowed by major version bump (1.4.0 -> 2.0.0); path version bump (/v1 -> /v2)]\n" +
+		"[CI/OpenAPI breaking (major version bump)]   🚧  ::warning file=api/openapi.yaml,title=response-required-property-removed::GET /v1/users/{id}: removed the required property `email` from the response with the `200` status [allowed by major version bump (1.4.0 -> 2.0.0); path version bump (/v1 -> /v2)]\n" +
+		"[CI/OpenAPI breaking (major version bump)]   | ✅ No blocking OpenAPI breaking changes in 1 spec (2 allowed, 0 warning-level)"
+	oasPreV1Output = "[CI/OpenAPI breaking (pre-v1 base)]   | 00:13:22 [INFO] Checking OpenAPI specs for breaking changes since f68d8e12b172 (f68d8e12b1721e4b8cdec8e423ea5bf3058e2cd7 via MAGE_X_BASE_REF)\n" +
+		"[CI/OpenAPI breaking (pre-v1 base)]   🚧  ::warning file=api/openapi.yaml,line=52,col=11,title=response-property-type-changed::GET /v1/users/{id}: the `id` response's property `type/format` changed from `string` to `integer/int64` for status `200` [allowed by pre-v1 (base info.version 0.3.0)]\n" +
+		"[CI/OpenAPI breaking (pre-v1 base)]   🚧  ::warning file=api/openapi.yaml,title=response-required-property-removed::GET /v1/users/{id}: removed the required property `email` from the response with the `200` status [allowed by pre-v1 (base info.version 0.3.0)]\n" +
+		"[CI/OpenAPI breaking (pre-v1 base)]   | ✅ No blocking OpenAPI breaking changes in 1 spec (2 allowed, 0 warning-level)"
+	oasPathVersionOutput = "[CI/OpenAPI breaking (path version bump)]   | 00:13:28 [INFO] Checking OpenAPI specs for breaking changes since e97fb8632ec6 (e97fb8632ec6328afea70cefc82ef92a2780d4ee via MAGE_X_BASE_REF)\n" +
+		"[CI/OpenAPI breaking (path version bump)]   🚧  ::warning file=api/openapi.yaml,title=api-path-removed-without-deprecation::GET /v1/users/{id}: API path removed without deprecation [allowed by path version bump (/v1 -> /v2)]\n" +
+		"[CI/OpenAPI breaking (path version bump)]   | ✅ No blocking OpenAPI breaking changes in 1 spec (1 allowed, 0 warning-level)"
+	oasIgnoreFileOutput = "[CI/OpenAPI breaking (ignore file)]   | 00:13:37 [INFO] Checking OpenAPI specs for breaking changes since a73cbc485097 (a73cbc485097e827ee349fab881ce5fba973615b via MAGE_X_BASE_REF)\n" +
+		"[CI/OpenAPI breaking (ignore file)]   🚧  ::warning file=api/openapi.yaml,line=52,col=11,title=response-property-type-changed::GET /v1/users/{id}: the `id` response's property `type/format` changed from `string` to `integer/int64` for status `200` [allowed by ignore file .oasdiff-ignore]\n" +
+		"[CI/OpenAPI breaking (ignore file)]   🚧  ::warning file=api/openapi.yaml,title=response-required-property-removed::GET /v1/users/{id}: removed the required property `email` from the response with the `200` status [allowed by ignore file .oasdiff-ignore]\n" +
+		"[CI/OpenAPI breaking (ignore file)]   | ✅ No blocking OpenAPI breaking changes in 1 spec (2 allowed, 0 warning-level)"
+	oasAdditiveOutput = "[CI/OpenAPI breaking (additive change)]   | 00:13:43 [INFO] Checking OpenAPI specs for breaking changes since ee23e0857f0a (ee23e0857f0a798f13ce81f7ebdcd78f7f4a1074 via MAGE_X_BASE_REF)\n" +
+		"[CI/OpenAPI breaking (additive change)]   | ✅ No blocking OpenAPI breaking changes in 1 spec (0 allowed, 0 warning-level)\n" +
+		"[CI/OpenAPI breaking (additive change)]   ⚙  Summary - ## OpenAPI breaking changes\n\n" +
+		"Compared 1 spec with base `ee23e0857f0a (ee23e0857f0a798f13ce81f7ebdcd78f7f4a1074 via MAGE_X_BASE_REF)`.\n\n" +
+		"No breaking changes."
+	// oasSkippedOutput passes without comparing anything, so it proves nothing for OAS-006.
+	oasSkippedOutput = "[CI/OpenAPI breaking (additive change)]   ❓  ::notice::openapi:breaking skipped: no comparison base found (MAGE_X_OPENAPI_BASE=pr-base); set MAGE_X_BASE_REF, run in a pull_request or push workflow with enough history, or pass base=<ref>"
+	oasLintBadOutput = "[CI/OpenAPI lint (missing info description)]   | 00:17:00 [INFO] Linting 1 OpenAPI spec with vacuum (vacuum recommended rules, fail severity error)\n" +
+		"[CI/OpenAPI lint (missing info description)]   ❗  ::error file=api/openapi.yaml,line=5,col=1,title=info-description::`info` section must have a `description` (error)\n" +
+		"[CI/OpenAPI lint (missing info description)]   | ❌ Error: OpenAPI lint findings at or above the fail severity: 1 finding at or above severity \"error\" (MAGE_X_OPENAPI_LINT_FAIL_SEVERITY)"
+	// oasLintOtherRuleOutput failed the lint on a different rule, which must not pass OAS-007.
+	oasLintOtherRuleOutput = "[CI/OpenAPI lint (missing info description)]   ❗  ::error file=api/openapi.yaml,line=2,col=1,title=oas3-schema::`info` is missing required property `title` (error)\n" +
+		"[CI/OpenAPI lint (missing info description)]   | ❌ Error: OpenAPI lint findings at or above the fail severity: 1 finding at or above severity \"error\" (MAGE_X_OPENAPI_LINT_FAIL_SEVERITY)"
+	// oasLintToolErrorOutput is a failure before vacuum ran, which must not pass OAS-007.
+	oasLintToolErrorOutput = "[CI/OpenAPI lint (missing info description)]   ❗  ::error title=openapi:lint::install vacuum v0.43.0: go install github.com/daveshanley/vacuum@v0.43.0: exit status 1\n" +
+		"[CI/OpenAPI lint (missing info description)]   | ❌ Error: install vacuum v0.43.0: go install github.com/daveshanley/vacuum@v0.43.0: exit status 1"
 )
 
-// TestRegisterAll_ContractScenarios verifies the MIG-* scenarios are registered
-// under Tooling and target jobs that exist in their fixtures.
+// TestRegisterAll_ContractScenarios verifies the MIG-* and OAS-* scenarios are
+// registered under Tooling and target jobs that exist in their fixtures.
 func TestRegisterAll_ContractScenarios(t *testing.T) {
 	t.Parallel()
 
@@ -139,12 +192,20 @@ func TestRegisterAll_ContractScenarios(t *testing.T) {
 	scenarios.RegisterAll(reg)
 
 	tooling := reg.ByCategory(scenarios.CategoryTooling)
-	require.Len(t, tooling, 6)
+	require.Len(t, tooling, 13)
 
 	lintWorkflow, err := policy.ParseWorkflow(migrationsLintWorkflow)
 	require.NoError(t, err)
 	applyWorkflow, err := policy.ParseWorkflow(migrationsApplyWorkflow)
 	require.NoError(t, err)
+	openapiWorkflow, err := policy.ParseWorkflow(openapiContractWorkflow)
+	require.NoError(t, err)
+
+	const (
+		defaultTimeout = 300 * time.Second
+		// OAS-007 also builds vacuum from source.
+		vacuumTimeout = 600 * time.Second
+	)
 
 	expected := []struct {
 		id       string
@@ -152,13 +213,21 @@ func TestRegisterAll_ContractScenarios(t *testing.T) {
 		fixture  string
 		workflow *policy.Workflow
 		status   scenarios.ExpectedStatus
+		timeout  time.Duration
 	}{
-		{id: "MIG-001", job: "unsafe", fixture: migrationsLintFixture, workflow: lintWorkflow, status: scenarios.StatusFailure},
-		{id: "MIG-002", job: "safe", fixture: migrationsLintFixture, workflow: lintWorkflow, status: scenarios.StatusSuccess},
-		{id: "MIG-003", job: "changed-only", fixture: migrationsLintFixture, workflow: lintWorkflow, status: scenarios.StatusSuccess},
-		{id: "MIG-004", job: "fresh-and-upgrade", fixture: migrationsApplyFixture, workflow: applyWorkflow, status: scenarios.StatusSuccess},
-		{id: "MIG-005", job: "broken", fixture: migrationsApplyFixture, workflow: applyWorkflow, status: scenarios.StatusFailure},
-		{id: "MIG-006", job: "edited-release", fixture: migrationsApplyFixture, workflow: applyWorkflow, status: scenarios.StatusFailure},
+		{id: "MIG-001", job: "unsafe", fixture: migrationsLintFixture, workflow: lintWorkflow, status: scenarios.StatusFailure, timeout: defaultTimeout},
+		{id: "MIG-002", job: "safe", fixture: migrationsLintFixture, workflow: lintWorkflow, status: scenarios.StatusSuccess, timeout: defaultTimeout},
+		{id: "MIG-003", job: "changed-only", fixture: migrationsLintFixture, workflow: lintWorkflow, status: scenarios.StatusSuccess, timeout: defaultTimeout},
+		{id: "MIG-004", job: "fresh-and-upgrade", fixture: migrationsApplyFixture, workflow: applyWorkflow, status: scenarios.StatusSuccess, timeout: defaultTimeout},
+		{id: "MIG-005", job: "broken", fixture: migrationsApplyFixture, workflow: applyWorkflow, status: scenarios.StatusFailure, timeout: defaultTimeout},
+		{id: "MIG-006", job: "edited-release", fixture: migrationsApplyFixture, workflow: applyWorkflow, status: scenarios.StatusFailure, timeout: defaultTimeout},
+		{id: "OAS-001", job: "breaking", fixture: openapiContractFixture, workflow: openapiWorkflow, status: scenarios.StatusFailure, timeout: defaultTimeout},
+		{id: "OAS-002", job: "breaking-major", fixture: openapiContractFixture, workflow: openapiWorkflow, status: scenarios.StatusSuccess, timeout: defaultTimeout},
+		{id: "OAS-003", job: "pre-v1", fixture: openapiContractFixture, workflow: openapiWorkflow, status: scenarios.StatusSuccess, timeout: defaultTimeout},
+		{id: "OAS-004", job: "path-version", fixture: openapiContractFixture, workflow: openapiWorkflow, status: scenarios.StatusSuccess, timeout: defaultTimeout},
+		{id: "OAS-005", job: "ignore-file", fixture: openapiContractFixture, workflow: openapiWorkflow, status: scenarios.StatusSuccess, timeout: defaultTimeout},
+		{id: "OAS-006", job: "additive", fixture: openapiContractFixture, workflow: openapiWorkflow, status: scenarios.StatusSuccess, timeout: defaultTimeout},
+		{id: "OAS-007", job: "lint-bad", fixture: openapiContractFixture, workflow: openapiWorkflow, status: scenarios.StatusFailure, timeout: vacuumTimeout},
 	}
 
 	for i, want := range expected {
@@ -168,17 +237,18 @@ func TestRegisterAll_ContractScenarios(t *testing.T) {
 		assert.Equal(t, want.fixture, s.FixturePath)
 		assert.Equal(t, "ci.yml", s.Workflow)
 		assert.Equal(t, want.status, s.Expected.Status)
-		assert.Equal(t, 300*time.Second, s.Timeout)
+		assert.Equal(t, want.timeout, s.Timeout)
 		assert.NotContains(t, s.Tags, "fast", "%s builds magex and needs network access, so it must stay out of ci:test", s.ID)
 		assert.Contains(t, want.workflow.Jobs, s.Job, "%s targets a job missing from its fixture", s.ID)
 	}
 }
 
-// TestContractScenarios_Validate checks each MIG-* scenario accepts its own job's
-// output and rejects output that only looks like it (a lint that failed for
-// another reason, findings on the safe migration, the shipped migration linted or
-// squawk skipped in changed-only mode, a skipped upgrade or schema comparison, or a
-// failure for another reason).
+// TestContractScenarios_Validate checks each MIG-* and OAS-* scenario accepts its
+// own job's output and rejects output that only looks like it (a lint that failed
+// for another reason, findings on the safe migration, the shipped migration linted
+// or squawk skipped in changed-only mode, a skipped upgrade or schema comparison, a
+// breaking check without its changelog, a change allowed by the wrong or an extra
+// rule, a skipped OpenAPI comparison, or a failure for another reason).
 func TestContractScenarios_Validate(t *testing.T) {
 	t.Parallel()
 
@@ -208,6 +278,25 @@ func TestContractScenarios_Validate(t *testing.T) {
 		{name: "MIG-006 passes when the schemas differ", id: "MIG-006", exitCode: 1, output: applyEditedReleaseOutput, want: reporter.ResultPass},
 		{name: "MIG-006 fails when the fresh phase failed instead", id: "MIG-006", exitCode: 1, output: applyBrokenOutput, want: reporter.ResultFail},
 		{name: "MIG-006 fails when the check failed for another reason", id: "MIG-006", exitCode: 1, output: applyUnreachableOutput, want: reporter.ResultFail},
+		{name: "OAS-001 passes when both changes block and the changelog runs", id: "OAS-001", exitCode: 1, output: oasBreakingOutput, want: reporter.ResultPass},
+		{name: "OAS-001 fails when the changelog did not run after the failure", id: "OAS-001", exitCode: 1, output: oasBreakingNoChangelogOutput, want: reporter.ResultFail},
+		{name: "OAS-001 fails when a rule allowed the changes", id: "OAS-001", exitCode: 1, output: oasMajorOutput, want: reporter.ResultFail},
+		{name: "OAS-001 fails when the check passed", id: "OAS-001", exitCode: 0, output: oasBreakingOutput, want: reporter.ResultFail},
+		{name: "OAS-002 passes when the major version bump allows both changes", id: "OAS-002", exitCode: 0, output: oasMajorOutput, want: reporter.ResultPass},
+		{name: "OAS-002 fails when another rule matched too", id: "OAS-002", exitCode: 0, output: oasMajorAndPathOutput, want: reporter.ResultFail},
+		{name: "OAS-002 fails when a different rule allowed the changes", id: "OAS-002", exitCode: 0, output: oasPreV1Output, want: reporter.ResultFail},
+		{name: "OAS-003 passes when pre-v1 allows both changes", id: "OAS-003", exitCode: 0, output: oasPreV1Output, want: reporter.ResultPass},
+		{name: "OAS-003 fails when a different rule allowed the changes", id: "OAS-003", exitCode: 0, output: oasMajorOutput, want: reporter.ResultFail},
+		{name: "OAS-004 passes when the path version bump allows the removal", id: "OAS-004", exitCode: 0, output: oasPathVersionOutput, want: reporter.ResultPass},
+		{name: "OAS-004 fails when the check blocked the removal", id: "OAS-004", exitCode: 0, output: oasBreakingOutput, want: reporter.ResultFail},
+		{name: "OAS-005 passes when the ignore file allows both changes", id: "OAS-005", exitCode: 0, output: oasIgnoreFileOutput, want: reporter.ResultPass},
+		{name: "OAS-005 fails when a different rule allowed the changes", id: "OAS-005", exitCode: 0, output: oasMajorOutput, want: reporter.ResultFail},
+		{name: "OAS-006 passes when the additions break nothing", id: "OAS-006", exitCode: 0, output: oasAdditiveOutput, want: reporter.ResultPass},
+		{name: "OAS-006 fails when the comparison was skipped", id: "OAS-006", exitCode: 0, output: oasSkippedOutput, want: reporter.ResultFail},
+		{name: "OAS-006 fails when a breaking change was allowed", id: "OAS-006", exitCode: 0, output: oasAdditiveOutput + "\n" + oasMajorOutput, want: reporter.ResultFail},
+		{name: "OAS-007 passes when info-description fails the lint", id: "OAS-007", exitCode: 1, output: oasLintBadOutput, want: reporter.ResultPass},
+		{name: "OAS-007 fails when another rule failed the lint", id: "OAS-007", exitCode: 1, output: oasLintOtherRuleOutput, want: reporter.ResultFail},
+		{name: "OAS-007 fails when vacuum never ran", id: "OAS-007", exitCode: 1, output: oasLintToolErrorOutput, want: reporter.ResultFail},
 	}
 
 	for _, tt := range tests {

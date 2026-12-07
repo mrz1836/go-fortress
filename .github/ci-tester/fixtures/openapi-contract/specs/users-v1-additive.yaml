@@ -1,0 +1,86 @@
+openapi: 3.0.3
+info:
+  title: Users API
+  description: Guardian fixture spec for the openapi-contract scenarios (a minor release with backward-compatible additions).
+  version: 1.5.0
+  contact:
+    name: Guardian Fixture
+    email: guardian-fixture@example.invalid
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: https://users.api.invalid
+tags:
+  - name: users
+    description: User accounts.
+paths:
+  # New endpoint: listing users breaks no existing client.
+  /v1/users:
+    get:
+      operationId: listUsers
+      summary: List users
+      description: Returns every user.
+      tags:
+        - users
+      responses:
+        "200":
+          description: The users.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+        "500":
+          description: The users could not be listed.
+  /v1/users/{id}:
+    get:
+      operationId: getUser
+      summary: Get a user
+      description: Returns the user with the given ID.
+      tags:
+        - users
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The user ID.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "404":
+          description: No user has this ID.
+components:
+  schemas:
+    User:
+      type: object
+      description: A user account.
+      required:
+        - id
+        - email
+      properties:
+        id:
+          type: string
+          description: The unique identifier of the user.
+          example: "42"
+        email:
+          type: string
+          format: email
+          description: The email address of the user.
+          example: ada@example.invalid
+        name:
+          type: string
+          description: The display name of the user.
+          example: Ada
+        # New optional property: clients that ignore it keep working.
+        nickname:
+          type: string
+          description: The nickname of the user, if they set one.
+          example: countess
