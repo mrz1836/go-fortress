@@ -110,8 +110,8 @@ Speed isn't just a feature—it's our religion. Intelligent parallelization, lea
   <tbody>
     <tr>
       <td><strong>⚙️ Parallel Fan-Out</strong></td>
-      <td><code>7 top-level jobs</code></td>
-      <td>Security, code-quality, pre-commit, test-suite, benchmarks, and warm-cache all run concurrently after setup; matrix expansion adds further parallelism within test-suite</td>
+      <td><code>8 top-level jobs</code></td>
+      <td>Security, code-quality, pre-commit, test-suite, benchmarks, and the opt-in contract checks all run concurrently after setup and warm-cache; matrix expansion adds further parallelism within test-suite</td>
     </tr>
     <tr>
       <td><strong>📁 Docs-Only Short-Circuit</strong></td>
@@ -205,8 +205,13 @@ Like a medieval fortress with multiple walls, each layer of our defense system c
     </tr>
     <tr>
       <td><strong>🧪 Testing Arsenal</strong></td>
-      <td>Unit, Fuzz, Race, Benchmarks, Redis</td>
-      <td>• Multi-OS matrix (Ubuntu, macOS)<br>• Race condition detection<br>• Fuzz testing (5m timeout)<br>• Benchmark modes (quick/normal/full)<br>• Conditional Redis service</td>
+      <td>Unit, Fuzz, Race, Benchmarks, Redis, PostgreSQL</td>
+      <td>• Multi-OS matrix (Ubuntu, macOS)<br>• Race condition detection<br>• Fuzz testing (5m timeout)<br>• Benchmark modes (quick/normal/full)<br>• Conditional Redis and PostgreSQL services</td>
+    </tr>
+    <tr>
+      <td><strong>🧾 Contract Checks</strong></td>
+      <td>squawk, oasdiff, vacuum, go generate</td>
+      <td>• Migration lint and apply checks<br>• OpenAPI breaking-change check and lint<br>• Generated-code drift check<br>• Opt-in, fork-safe, no secrets</td>
     </tr>
     <tr>
       <td><strong>📈 Coverage Intelligence</strong></td>
@@ -267,7 +272,7 @@ See **[guardian/README.md](guardian/README.md)** for complete documentation.
 
 ### 🎯 Configuration Power
 
-With 230+ knobs to turn and switches to flip, you're the architect of your own CI/CD destiny. Fine-tune every aspect from test matrices to runner selection—because one size never fits all in the real world.
+With 280+ knobs to turn and switches to flip, you're the architect of your own CI/CD destiny. Fine-tune every aspect from test matrices to runner selection—because one size never fits all in the real world.
 
 <table>
   <thead>
@@ -281,7 +286,7 @@ With 230+ knobs to turn and switches to flip, you're the architect of your own C
     <tr>
       <td><strong>Environment System</strong></td>
       <td><a href=".github/env/README.md">Modular env files</a></td>
-      <td>230+ parameters in domain-specific files</td>
+      <td>280+ parameters in domain-specific files</td>
     </tr>
     <tr>
       <td><strong>Test Matrices</strong></td>
@@ -290,7 +295,7 @@ With 230+ knobs to turn and switches to flip, you're the architect of your own C
     </tr>
     <tr>
       <td><strong>Feature Flags</strong></td>
-      <td>24 granular toggles</td>
+      <td>27 granular toggles</td>
       <td>Enable/disable any component individually</td>
     </tr>
     <tr>
@@ -353,7 +358,7 @@ Witness the symphony of 15 specialized fortress workflows performing in perfect 
 <summary><strong><code>Detailed Workflow Architecture</code></strong></summary>
 <br/>
 
-**15 Fortress Workflows + 7 Utility Workflows:**
+**15 Fortress Workflows + 8 Utility Workflows:**
 
 ```
 fortress.yml (Main Orchestrator)
@@ -706,6 +711,10 @@ DATABASE_URL=postgres://test:test@127.0.0.1:5432/test?sslmode=disable
 
 The database, user, password, host port, initdb arguments, URL variable name (`MAGE_X_POSTGRES_URL_ENV`), and health checks (`MAGE_X_POSTGRES_HEALTH_*`, whole seconds) are configurable. The `test` password is a fixed credential for a throwaway CI database, not a secret. Service containers only run on Linux runners. When disabled, the jobs run only an idle placeholder container in the service slot.
 
+Locally, `magex postgres:test` starts the same database, runs the tests with the URL set, and removes it; `eval "$(magex postgres:up)"` and `magex postgres:down` cover a longer session.
+
+**[Read the Database and Contract Checks guide →](.github/docs/database-checks.md#postgresql-service)**
+
 </details>
 
 <details>
@@ -723,9 +732,11 @@ MAGE_X_MIGRATE_COMMAND="go run ./cmd/migrate"     # Required by the apply check
 ```
 
 - **Migration lint** runs [squawk](https://github.com/sbdchd/squawk), downloaded by MAGE-X at a pinned version and verified against pinned SHA-256 digests, on the migrations changed against the pull request base (`MAGE_X_MIGRATION_LINT_CHANGED_ONLY=false` lints them all). It fails on statements that are unsafe on a live database, such as `CREATE INDEX` without `CONCURRENTLY` or a column type change, and reports each finding as an annotation titled `squawk/<rule>`.
-- **Migration apply check** starts a PostgreSQL service from the `20-postgres.env` settings (no need for `ENABLE_POSTGRES_SERVICE`) and runs `MAGE_X_MIGRATE_COMMAND`, which gets the scratch database URL in `DATABASE_URL`, in three phases: on a fresh database; as an upgrade from the latest release tag below `HEAD` (`MAGE_X_MIGRATE_BASE_REF` overrides the starting point); and a `pg_dump --schema-only` comparison of the two databases (`MAGE_X_MIGRATE_SCHEMA_COMPARE`), which catches edits to migrations that were already released. Each scratch database must gain at least one table. It needs a Linux `PRIMARY_RUNNER`. To pass the URL as an argument, single-quote the setting so it expands when the command runs, not when the env files load: `MAGE_X_MIGRATE_COMMAND='migrate -path db/migrations -database ${DATABASE_URL} up'`.
+- **Migration apply check** starts a PostgreSQL service from the `20-postgres.env` settings (no need for `ENABLE_POSTGRES_SERVICE`) and runs `MAGE_X_MIGRATE_COMMAND`, which gets the scratch database URL in `DATABASE_URL`, in three phases: on a fresh database; as an upgrade from the latest release tag below `HEAD` (`MAGE_X_MIGRATE_BASE_REF` overrides the starting point); and a `pg_dump --schema-only` comparison of the two databases (`MAGE_X_MIGRATE_SCHEMA_COMPARE`), which catches edits to migrations that were already released. Each scratch database must gain at least one table. It needs a Linux `PRIMARY_RUNNER`. To pass the URL as an argument, single-quote the setting so it expands when the command runs, not when the env files load: `MAGE_X_MIGRATE_COMMAND='migrate -path db/migrations -database ${DATABASE_URL} up'`. The job installs only Go and MAGE-X, so in CI run such a CLI through `go run <module>@<version>`.
 
 The job takes no secrets and has read-only access, so it also runs on fork pull requests. With both switches off it is skipped and the rest of the pipeline is unchanged; when it runs, a failure blocks the `🎯 All Tests Passed` check.
+
+**[Read the Database and Contract Checks guide →](.github/docs/database-checks.md#migration-checks)**
 
 </details>
 
@@ -747,6 +758,8 @@ MAGE_X_OPENAPI_SPECS=api/**/*.yaml,api/**/*.yml,api/**/*.json  # Comma-separated
 
 MAGE-X installs both tools with `go install` at the pinned `MAGE_X_OASDIFF_VERSION` and `MAGE_X_VACUUM_VERSION`, and the job caches them. Like the migration checks, the job takes no secrets, runs on fork pull requests, is skipped while both switches are off, and blocks the `🎯 All Tests Passed` check when it fails.
 
+**[Read the Database and Contract Checks guide →](.github/docs/database-checks.md#openapi-checks)** (including what each allow rule permits)
+
 </details>
 
 <details>
@@ -762,6 +775,8 @@ MAGE_X_GENERATE_COMMAND="magex generate"          # go generate in every module 
 ```
 
 `magex generate:check` runs the generation command on the clean checkout and fails when it changes, adds, or deletes any file, with an annotation on each out-of-date file and the diff in the log and step summary. Run `magex generate` and commit the result to fix it. Pin generators as go.mod `tool` directives (`//go:generate go tool stringer ...`); `MAGE_X_GENERATE_TOOLS` lists `module@vX.Y.Z` generators (exact versions only) that MAGE-X installs and caches instead.
+
+**[Read the Database and Contract Checks guide →](.github/docs/database-checks.md#generated-code-check)**
 
 </details>
 
