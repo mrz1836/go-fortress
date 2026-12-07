@@ -93,9 +93,10 @@ ENABLE_FUZZ_TESTING=true
 ENABLE_RACE_DETECTION=true
 ENABLE_REDIS_SERVICE=false
 
-# Redis Service Configuration
+# Redis Service Configuration (20-redis.env)
 REDIS_SERVICE_MODE=never  # Options: auto, always, never
-REDIS_VERSION=7-alpine
+REDIS_IMAGE=redis:<tag>@sha256:<digest>  # Pinned by tag and digest; go-broadcast keeps it current
+REDIS_VERSION=7-alpine    # Deprecated: used only when REDIS_IMAGE is empty (unpinned, warns)
 REDIS_HOST=localhost
 REDIS_PORT=6379
 REDIS_TRUST_SERVICE_HEALTH=true
@@ -175,6 +176,7 @@ GO_COVERAGE_EXCLUDE_PATHS=test/,vendor/,examples/
 4. **Redis Service Issues**
    - Check `ENABLE_REDIS_SERVICE` and `REDIS_SERVICE_MODE` settings
    - With `REDIS_SERVICE_MODE=auto`, the setup-config log shows which `go.mod` require entry matched
+   - The setup-config log shows the resolved image; it warns when the image has no digest or when a `REDIS_VERSION` override is ignored because `REDIS_IMAGE` is set
    - Verify service container health checks are passing
    - Consider disabling `REDIS_TRUST_SERVICE_HEALTH` for debugging
 

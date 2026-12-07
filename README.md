@@ -667,9 +667,11 @@ REDIS_SERVICE_MODE=auto    # Auto-detect from go.mod
 REDIS_SERVICE_MODE=always  # Always start Redis
 REDIS_SERVICE_MODE=never   # Never start Redis (default)
 
-REDIS_VERSION=7-alpine     # Docker image version
-REDIS_PORT=6379            # Connection port
+REDIS_IMAGE=redis:<tag>@sha256:<digest>  # Image, pinned by tag and digest
+REDIS_PORT=6379                          # Connection port
 ```
+
+**Image**: the test, benchmark, and Guardian jobs start Redis from `REDIS_IMAGE`, which `20-redis.env` pins by tag and `@sha256:` digest (a 7.x Alpine release by default); go-broadcast keeps that pin current. To run another image, override `REDIS_IMAGE` in `90-project.env` with a digest-pinned reference, using the multi-platform index digest from `docker buildx imagetools inspect redis:<tag>`. Setup validates the reference, fails on an invalid one while Redis is on, and warns when it has no digest. `REDIS_VERSION` is deprecated: only when `REDIS_IMAGE` is empty does setup fall back to the floating `redis:<REDIS_VERSION>` tag, with a warning that it is not pinned; while `REDIS_IMAGE` is set, a `REDIS_VERSION` override is ignored with a warning. When Redis is off, the jobs run an idle busybox placeholder, also pinned by tag and digest, in its service slot.
 
 **Auto-detection** reads the `require` entries (single-line and block form, direct and `// indirect`) of every `go.mod` in the repository, including nested modules, and enables Redis when one of them is a known Redis client:
 - any module under `github.com/redis/` (e.g. `github.com/redis/go-redis/v9`, `github.com/redis/rueidis`)
