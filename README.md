@@ -244,8 +244,8 @@ Test your CI pipelines before pushing. Guardian provides a Go-native framework f
       <td>Run GitHub Actions locally via <code>nektos/act</code></td>
     </tr>
     <tr>
-      <td><strong>📋 36 Scenarios</strong></td>
-      <td>Pre-built test cases for quality, security, fork safety, and supply chain</td>
+      <td><strong>📋 37 Scenarios</strong></td>
+      <td>Pre-built test cases for quality, security, fork safety, supply chain, and service containers</td>
     </tr>
     <tr>
       <td><strong>🔒 Policy Engine</strong></td>
@@ -258,7 +258,7 @@ Test your CI pipelines before pushing. Guardian provides a Go-native framework f
 ```bash
 magex ci:static    # Static validation (no Docker required)
 magex ci:test      # Quick test with fast scenarios
-magex ci:verify    # Full 36-scenario verification
+magex ci:verify    # Full 37-scenario verification
 ```
 
 See **[guardian/README.md](guardian/README.md)** for complete documentation.
@@ -675,6 +675,29 @@ REDIS_HEALTH_CHECK_TIMEOUT=5
 ```
 
 The Redis container is a job-level service, so the runner pulls its image before any step runs; there is no step-level image cache. `REDIS_CACHE_FORCE_PULL` is deprecated and ignored (setting it to `true` only logs a notice).
+
+</details>
+
+<details>
+<summary><strong><code>PostgreSQL Service Configuration</code></strong></summary>
+<br/>
+
+Optional PostgreSQL service container for tests and benchmarks (off by default; requires MAGE-X v1.32.0+):
+
+```bash
+# In .github/env/90-project.env (defaults live in .github/env/20-postgres.env)
+ENABLE_POSTGRES_SERVICE=true
+MAGE_X_POSTGRES_EXTENSIONS=pgcrypto,citext      # Created before tests run
+MAGE_X_POSTGRES_INIT_SQL=testdata/schema.sql    # Run after the extensions
+```
+
+When enabled, the test-matrix and benchmark jobs start a `postgres` service from `MAGE_X_POSTGRES_IMAGE` (one digest-pinned version, `postgres:18.7` by default; override the image to change it) with its data directory on tmpfs. A setup step runs `magex postgres:setup`, which waits for the server, creates the extensions, runs the init SQL, and exports the connection URL for the tests:
+
+```bash
+DATABASE_URL=postgres://test:test@127.0.0.1:5432/test?sslmode=disable
+```
+
+The database, user, password, host port, initdb arguments, URL variable name (`MAGE_X_POSTGRES_URL_ENV`), and health checks (`MAGE_X_POSTGRES_HEALTH_*`, whole seconds) are configurable. The `test` password is a fixed credential for a throwaway CI database, not a secret. Service containers only run on Linux runners. When disabled, the jobs run only an idle placeholder container in the service slot.
 
 </details>
 

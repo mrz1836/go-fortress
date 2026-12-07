@@ -1,0 +1,299 @@
+# ------------------------------------------------------------------------------------
+#  Configure PostgreSQL Composite Action (GoFortress)
+#
+#  Purpose: Extract and validate the opt-in PostgreSQL service configuration from
+#  environment variables and expose it as outputs for the test and benchmark
+#  workflows, which declare the `postgres` service container and run
+#  `magex postgres:setup` (MAGE-X v1.32.0+) when the service is enabled.
+#
+#  Features:
+#    - Parse ENABLE_POSTGRES_SERVICE and MAGE_X_POSTGRES_* from environment JSON
+#    - Validate every value before it reaches a service definition or an output:
+#      image reference, database/user identifiers, port, extension names,
+#      URL variable name, and health check settings
+#    - Warn when the image is not pinned by an @sha256: digest
+#    - Fail early when the service is enabled with a MAGE-X release that has no
+#      postgres:setup command
+#
+#  Usage:
+#    - uses: ./.github/actions/configure-postgres
+#      with:
+#        env-json: ${{ inputs.env-json }}
+#
+#  Maintainer: @mrz1836
+#
+# ------------------------------------------------------------------------------------
+
+name: "Configure PostgreSQL"
+description: "Extract and validate the opt-in PostgreSQL service configuration from environment variables"
+
+inputs:
+  env-json:
+    description: "JSON string of environment variables containing PostgreSQL configuration"
+    required: true
+
+outputs:
+  postgres-enabled:
+    description: "Whether the PostgreSQL service is enabled (true/false)"
+    value: ${{ steps.postgres-config.outputs.postgres-enabled }}
+  postgres-image:
+    description: "PostgreSQL Docker image reference"
+    value: ${{ steps.postgres-config.outputs.postgres-image }}
+  postgres-db:
+    description: "Database created at container startup"
+    value: ${{ steps.postgres-config.outputs.postgres-db }}
+  postgres-user:
+    description: "Superuser created at container startup"
+    value: ${{ steps.postgres-config.outputs.postgres-user }}
+  postgres-password:
+    description: "Password for the test superuser (fixed CI test credential, not a secret)"
+    value: ${{ steps.postgres-config.outputs.postgres-password }}
+  postgres-port:
+    description: "Host port mapped to the container's 5432"
+    value: ${{ steps.postgres-config.outputs.postgres-port }}
+  postgres-extensions:
+    description: "Comma-separated extensions created by magex postgres:setup (empty for none)"
+    value: ${{ steps.postgres-config.outputs.postgres-extensions }}
+  postgres-init-sql:
+    description: "Comma-separated SQL files run by magex postgres:setup (empty for none)"
+    value: ${{ steps.postgres-config.outputs.postgres-init-sql }}
+  postgres-initdb-args:
+    description: "Extra initdb arguments passed to the image as POSTGRES_INITDB_ARGS"
+    value: ${{ steps.postgres-config.outputs.postgres-initdb-args }}
+  postgres-url-env:
+    description: "Environment variable that receives the connection URL"
+    value: ${{ steps.postgres-config.outputs.postgres-url-env }}
+  postgres-health-retries:
+    description: "PostgreSQL health check retry count"
+    value: ${{ steps.postgres-config.outputs.postgres-health-retries }}
+  postgres-health-interval:
+    description: "PostgreSQL health check interval in seconds"
+    value: ${{ steps.postgres-config.outputs.postgres-health-interval }}
+  postgres-health-timeout:
+    description: "PostgreSQL health check timeout in seconds"
+    value: ${{ steps.postgres-config.outputs.postgres-health-timeout }}
+
+runs:
+  using: "composite"
+  steps:
+    # --------------------------------------------------------------------
+    # Extract, validate, and expose PostgreSQL settings
+    # --------------------------------------------------------------------
+    - name: 🐘 Configure PostgreSQL Settings
+      id: postgres-config
+      shell: bash
+      env:
+        # Route env-json through env: (matches configure-redis and parse-env) so the
+        # shell only ever sees it as data, never as interpolated script text.
+        ENV_JSON: ${{ inputs.env-json }}
+      run: |
+        set -euo pipefail
+        echo "🐘 Configuring PostgreSQL service settings..."
+
+        fail() {
+          echo "❌ ERROR: $*" >&2
+          exit 1
+        }
+
+        if ! jq empty <<< "$ENV_JSON" 2>/dev/null; then
+          fail "Invalid JSON format in env-json input!"
+        fi
+
+        # Value of a variable from ENV_JSON, or the default when it is missing or empty.
+        # Defaults mirror .github/env/20-postgres.env (keep the image pin in sync with it),
+        # so a repository that only sets ENABLE_POSTGRES_SERVICE=true still gets a
+        # complete, pinned configuration.
+        cfg() {
+          local value
+          value=$(jq -r --arg key "$1" '.[$key] // "" | tostring' <<< "$ENV_JSON")
+          printf '%s' "${value:-$2}"
+        }
+
+        DEFAULT_IMAGE="postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"
+        # First MAGE-X release with the postgres:setup command
+        MIN_MAGEX_VERSION="v1.32.0"
+
+        POSTGRES_ENABLED=$(cfg ENABLE_POSTGRES_SERVICE false)
+        POSTGRES_IMAGE=$(cfg MAGE_X_POSTGRES_IMAGE "$DEFAULT_IMAGE")
+        POSTGRES_DB=$(cfg MAGE_X_POSTGRES_DB test)
+        POSTGRES_USER=$(cfg MAGE_X_POSTGRES_USER test)
+        POSTGRES_PASSWORD=$(cfg MAGE_X_POSTGRES_PASSWORD test)
+        POSTGRES_PORT=$(cfg MAGE_X_POSTGRES_PORT 5432)
+        POSTGRES_EXTENSIONS=$(cfg MAGE_X_POSTGRES_EXTENSIONS "")
+        POSTGRES_INIT_SQL=$(cfg MAGE_X_POSTGRES_INIT_SQL "")
+        POSTGRES_INITDB_ARGS=$(cfg MAGE_X_POSTGRES_INITDB_ARGS "")
+        POSTGRES_URL_ENV=$(cfg MAGE_X_POSTGRES_URL_ENV DATABASE_URL)
+        POSTGRES_HEALTH_RETRIES=$(cfg MAGE_X_POSTGRES_HEALTH_RETRIES 10)
+        POSTGRES_HEALTH_INTERVAL=$(cfg MAGE_X_POSTGRES_HEALTH_INTERVAL 2)
+        POSTGRES_HEALTH_TIMEOUT=$(cfg MAGE_X_POSTGRES_HEALTH_TIMEOUT 5)
+        MAGEX_VERSION=$(cfg MAGE_X_VERSION "")
+        MAGEX_USE_LOCAL=$(cfg MAGE_X_USE_LOCAL false)
+
+        # Every value below lands in $GITHUB_OUTPUT, a service definition, or a step env.
+        # Reject control characters first: an embedded newline could forge extra outputs.
+        for pair in \
+          "ENABLE_POSTGRES_SERVICE=$POSTGRES_ENABLED" \
+          "MAGE_X_POSTGRES_IMAGE=$POSTGRES_IMAGE" \
+          "MAGE_X_POSTGRES_DB=$POSTGRES_DB" \
+          "MAGE_X_POSTGRES_USER=$POSTGRES_USER" \
+          "MAGE_X_POSTGRES_PASSWORD=$POSTGRES_PASSWORD" \
+          "MAGE_X_POSTGRES_PORT=$POSTGRES_PORT" \
+          "MAGE_X_POSTGRES_EXTENSIONS=$POSTGRES_EXTENSIONS" \
+          "MAGE_X_POSTGRES_INIT_SQL=$POSTGRES_INIT_SQL" \
+          "MAGE_X_POSTGRES_INITDB_ARGS=$POSTGRES_INITDB_ARGS" \
+          "MAGE_X_POSTGRES_URL_ENV=$POSTGRES_URL_ENV" \
+          "MAGE_X_POSTGRES_HEALTH_RETRIES=$POSTGRES_HEALTH_RETRIES" \
+          "MAGE_X_POSTGRES_HEALTH_INTERVAL=$POSTGRES_HEALTH_INTERVAL" \
+          "MAGE_X_POSTGRES_HEALTH_TIMEOUT=$POSTGRES_HEALTH_TIMEOUT"; do
+          if [[ "${pair#*=}" =~ [[:cntrl:]] ]]; then
+            fail "${pair%%=*} must not contain control characters (newlines, tabs, ...)"
+          fi
+        done
+
+        echo "📋 PostgreSQL Configuration:"
+        echo "   • ENABLE_POSTGRES_SERVICE: $POSTGRES_ENABLED"
+        echo "   • MAGE_X_POSTGRES_IMAGE: $POSTGRES_IMAGE"
+        echo "   • MAGE_X_POSTGRES_DB: $POSTGRES_DB"
+        echo "   • MAGE_X_POSTGRES_USER: $POSTGRES_USER"
+        echo "   • MAGE_X_POSTGRES_PASSWORD: <set> (fixed test credential)"
+        echo "   • MAGE_X_POSTGRES_PORT: $POSTGRES_PORT"
+        echo "   • MAGE_X_POSTGRES_EXTENSIONS: ${POSTGRES_EXTENSIONS:-<none>}"
+        echo "   • MAGE_X_POSTGRES_INIT_SQL: ${POSTGRES_INIT_SQL:-<none>}"
+        echo "   • MAGE_X_POSTGRES_INITDB_ARGS: ${POSTGRES_INITDB_ARGS:-<none>}"
+        echo "   • MAGE_X_POSTGRES_URL_ENV: $POSTGRES_URL_ENV"
+        echo "   • MAGE_X_POSTGRES_HEALTH_RETRIES: $POSTGRES_HEALTH_RETRIES"
+        echo "   • MAGE_X_POSTGRES_HEALTH_INTERVAL: ${POSTGRES_HEALTH_INTERVAL}s"
+        echo "   • MAGE_X_POSTGRES_HEALTH_TIMEOUT: ${POSTGRES_HEALTH_TIMEOUT}s"
+        echo ""
+
+        # --------------------------------------------------------------------
+        # Validation
+        # --------------------------------------------------------------------
+        if [[ "$POSTGRES_ENABLED" != "true" && "$POSTGRES_ENABLED" != "false" ]]; then
+          fail "Invalid ENABLE_POSTGRES_SERVICE value: $POSTGRES_ENABLED (must be 'true' or 'false')"
+        fi
+
+        # Image reference: [registry[:port]/]name[/name...][:tag][@sha256:<64 hex>]
+        IMAGE_REGEX='^([A-Za-z0-9.-]+(:[0-9]+)?/)?[a-z0-9]+([._-]+[a-z0-9]+)*(/[a-z0-9]+([._-]+[a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[a-f0-9]{64})?$'
+        if [[ ! "$POSTGRES_IMAGE" =~ $IMAGE_REGEX ]]; then
+          fail "Invalid MAGE_X_POSTGRES_IMAGE: $POSTGRES_IMAGE (expected an image reference such as postgres:18.7@sha256:<digest>)"
+        fi
+        if [[ "$POSTGRES_IMAGE" != *@sha256:* ]]; then
+          echo "::warning title=Unpinned PostgreSQL image::MAGE_X_POSTGRES_IMAGE ($POSTGRES_IMAGE) has no @sha256: digest, so the image can change between runs. Pin it, for example postgres:18.7@sha256:<digest>."
+        fi
+
+        # Database and user are interpolated into the service health check, so they are
+        # restricted to plain identifiers (PostgreSQL's 63-byte name limit).
+        IDENT_REGEX='^[A-Za-z_][A-Za-z0-9_]{0,62}$'
+        if [[ ! "$POSTGRES_DB" =~ $IDENT_REGEX ]]; then
+          fail "Invalid MAGE_X_POSTGRES_DB: $POSTGRES_DB (letters, digits, underscore; must not start with a digit; max 63)"
+        fi
+        if [[ ! "$POSTGRES_USER" =~ $IDENT_REGEX ]]; then
+          fail "Invalid MAGE_X_POSTGRES_USER: $POSTGRES_USER (letters, digits, underscore; must not start with a digit; max 63)"
+        fi
+
+        if [[ ! "$POSTGRES_PASSWORD" =~ ^[[:graph:]]+$ ]]; then
+          fail "Invalid MAGE_X_POSTGRES_PASSWORD (must be non-empty printable characters without spaces)"
+        fi
+
+        if [[ ! "$POSTGRES_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( POSTGRES_PORT > 65535 )); then
+          fail "Invalid MAGE_X_POSTGRES_PORT: $POSTGRES_PORT (must be a number between 1 and 65535)"
+        fi
+
+        # Comma-separated lists: trim each entry, reject empty entries.
+        trim() {
+          local s="$1"
+          s="${s#"${s%%[![:space:]]*}"}"
+          s="${s%"${s##*[![:space:]]}"}"
+          printf '%s' "$s"
+        }
+
+        EXTENSIONS_NORMALIZED=""
+        if [[ -n "$(trim "$POSTGRES_EXTENSIONS")" ]]; then
+          IFS=',' read -r -a EXTENSION_LIST <<< "$POSTGRES_EXTENSIONS"
+          for raw in "${EXTENSION_LIST[@]}"; do
+            ext=$(trim "$raw")
+            # Hyphens are allowed (e.g. uuid-ossp): magex postgres:setup double-quotes
+            # each name in CREATE EXTENSION.
+            if [[ ! "$ext" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+              fail "Invalid extension '$ext' in MAGE_X_POSTGRES_EXTENSIONS (each name must match ^[a-z_][a-z0-9_-]*$)"
+            fi
+            EXTENSIONS_NORMALIZED="${EXTENSIONS_NORMALIZED:+$EXTENSIONS_NORMALIZED,}$ext"
+          done
+        fi
+
+        INIT_SQL_NORMALIZED=""
+        if [[ -n "$(trim "$POSTGRES_INIT_SQL")" ]]; then
+          IFS=',' read -r -a INIT_SQL_LIST <<< "$POSTGRES_INIT_SQL"
+          for raw in "${INIT_SQL_LIST[@]}"; do
+            file=$(trim "$raw")
+            if [[ -z "$file" ]]; then
+              fail "MAGE_X_POSTGRES_INIT_SQL contains an empty entry: $POSTGRES_INIT_SQL"
+            fi
+            INIT_SQL_NORMALIZED="${INIT_SQL_NORMALIZED:+$INIT_SQL_NORMALIZED,}$file"
+          done
+        fi
+
+        if [[ ! "$POSTGRES_URL_ENV" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+          fail "Invalid MAGE_X_POSTGRES_URL_ENV: $POSTGRES_URL_ENV (must match ^[A-Za-z_][A-Za-z0-9_]*$)"
+        fi
+
+        # magex loads .github/env/*.env at startup and lets the files win, so a URL variable
+        # defined there would replace the URL postgres:setup exports in every later magex step.
+        if [[ "$POSTGRES_ENABLED" == "true" ]] && jq -e --arg key "$POSTGRES_URL_ENV" 'has($key)' <<< "$ENV_JSON" >/dev/null; then
+          echo "::warning title=PostgreSQL URL variable defined in env files::$POSTGRES_URL_ENV is set in .github/env, so magex would use that value instead of the URL magex postgres:setup exports. Remove it from the env files."
+        fi
+
+        # Whole seconds, like the REDIS_HEALTH_CHECK_* settings (the workflows add the "s").
+        for pair in \
+          "MAGE_X_POSTGRES_HEALTH_RETRIES=$POSTGRES_HEALTH_RETRIES" \
+          "MAGE_X_POSTGRES_HEALTH_INTERVAL=$POSTGRES_HEALTH_INTERVAL" \
+          "MAGE_X_POSTGRES_HEALTH_TIMEOUT=$POSTGRES_HEALTH_TIMEOUT"; do
+          if [[ ! "${pair#*=}" =~ ^[1-9][0-9]*$ ]]; then
+            fail "Invalid ${pair%%=*}: ${pair#*=} (must be a positive whole number; interval and timeout are in seconds)"
+          fi
+        done
+
+        # magex postgres:setup ships in MAGE-X v1.32.0. Catch an older pinned release here,
+        # with a clear message, instead of an unknown-command failure in every test job.
+        # Local builds (MAGE_X_USE_LOCAL=true) and non-semver versions are not checked.
+        if [[ "$POSTGRES_ENABLED" == "true" && "$MAGEX_USE_LOCAL" != "true" && "$MAGEX_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          OLDEST=$(printf '%s\n%s\n' "${MIN_MAGEX_VERSION#v}" "${MAGEX_VERSION#v}" | sort -V | head -n 1)
+          if [[ "$OLDEST" != "${MIN_MAGEX_VERSION#v}" ]]; then
+            fail "ENABLE_POSTGRES_SERVICE=true needs MAGE-X $MIN_MAGEX_VERSION or newer (magex postgres:setup); MAGE_X_VERSION is $MAGEX_VERSION"
+          fi
+        fi
+
+        # --------------------------------------------------------------------
+        # Outputs
+        # --------------------------------------------------------------------
+        {
+          echo "postgres-enabled=$POSTGRES_ENABLED"
+          echo "postgres-image=$POSTGRES_IMAGE"
+          echo "postgres-db=$POSTGRES_DB"
+          echo "postgres-user=$POSTGRES_USER"
+          echo "postgres-password=$POSTGRES_PASSWORD"
+          echo "postgres-port=$POSTGRES_PORT"
+          echo "postgres-extensions=$EXTENSIONS_NORMALIZED"
+          echo "postgres-init-sql=$INIT_SQL_NORMALIZED"
+          echo "postgres-initdb-args=$POSTGRES_INITDB_ARGS"
+          echo "postgres-url-env=$POSTGRES_URL_ENV"
+          echo "postgres-health-retries=$POSTGRES_HEALTH_RETRIES"
+          echo "postgres-health-interval=$POSTGRES_HEALTH_INTERVAL"
+          echo "postgres-health-timeout=$POSTGRES_HEALTH_TIMEOUT"
+        } >> "$GITHUB_OUTPUT"
+
+        echo "🎯 Final PostgreSQL Configuration:"
+        if [[ "$POSTGRES_ENABLED" == "true" ]]; then
+          echo "✅ PostgreSQL service enabled:"
+          echo "   • Image: $POSTGRES_IMAGE"
+          echo "   • Connection: 127.0.0.1:$POSTGRES_PORT/$POSTGRES_DB (user $POSTGRES_USER)"
+          echo "   • Extensions: ${EXTENSIONS_NORMALIZED:-<none>}"
+          echo "   • Init SQL: ${INIT_SQL_NORMALIZED:-<none>}"
+          echo "   • URL exported as: $POSTGRES_URL_ENV"
+          echo "   • Health Check: every ${POSTGRES_HEALTH_INTERVAL}s, timeout ${POSTGRES_HEALTH_TIMEOUT}s, ${POSTGRES_HEALTH_RETRIES} retries"
+        else
+          echo "❌ PostgreSQL service disabled (the test jobs run an idle placeholder in its service slot)"
+        fi
+
+        echo "✅ PostgreSQL configuration completed successfully"

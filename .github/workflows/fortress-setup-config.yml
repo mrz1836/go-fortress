@@ -157,6 +157,45 @@ on:
       redis-service-mode:
         description: "Redis service mode (auto, always, never)"
         value: ${{ jobs.setup-config.outputs.redis-service-mode }}
+      postgres-enabled:
+        description: "Whether the PostgreSQL service is enabled"
+        value: ${{ jobs.setup-config.outputs.postgres-enabled }}
+      postgres-image:
+        description: "PostgreSQL Docker image reference"
+        value: ${{ jobs.setup-config.outputs.postgres-image }}
+      postgres-db:
+        description: "PostgreSQL database created at container startup"
+        value: ${{ jobs.setup-config.outputs.postgres-db }}
+      postgres-user:
+        description: "PostgreSQL superuser created at container startup"
+        value: ${{ jobs.setup-config.outputs.postgres-user }}
+      postgres-password:
+        description: "PostgreSQL test password (fixed CI test credential, not a secret)"
+        value: ${{ jobs.setup-config.outputs.postgres-password }}
+      postgres-port:
+        description: "Host port mapped to the PostgreSQL container's 5432"
+        value: ${{ jobs.setup-config.outputs.postgres-port }}
+      postgres-extensions:
+        description: "Comma-separated PostgreSQL extensions to create"
+        value: ${{ jobs.setup-config.outputs.postgres-extensions }}
+      postgres-init-sql:
+        description: "Comma-separated SQL files to run after the extensions"
+        value: ${{ jobs.setup-config.outputs.postgres-init-sql }}
+      postgres-initdb-args:
+        description: "Extra initdb arguments (POSTGRES_INITDB_ARGS)"
+        value: ${{ jobs.setup-config.outputs.postgres-initdb-args }}
+      postgres-url-env:
+        description: "Environment variable that receives the PostgreSQL connection URL"
+        value: ${{ jobs.setup-config.outputs.postgres-url-env }}
+      postgres-health-retries:
+        description: "PostgreSQL health check retry count"
+        value: ${{ jobs.setup-config.outputs.postgres-health-retries }}
+      postgres-health-interval:
+        description: "PostgreSQL health check interval in seconds"
+        value: ${{ jobs.setup-config.outputs.postgres-health-interval }}
+      postgres-health-timeout:
+        description: "PostgreSQL health check timeout in seconds"
+        value: ${{ jobs.setup-config.outputs.postgres-health-timeout }}
       is-fork-pr:
         description: "Whether this is a fork PR (true/false)"
         value: ${{ jobs.setup-config.outputs.is-fork-pr }}
@@ -244,6 +283,19 @@ jobs:
       redis-health-timeout: ${{ steps.redis-config.outputs.redis-health-timeout }}
       redis-trust-service-health: ${{ steps.redis-config.outputs.redis-trust-service-health }}
       redis-service-mode: ${{ steps.redis-config.outputs.redis-service-mode }}
+      postgres-enabled: ${{ steps.postgres-config.outputs.postgres-enabled }}
+      postgres-image: ${{ steps.postgres-config.outputs.postgres-image }}
+      postgres-db: ${{ steps.postgres-config.outputs.postgres-db }}
+      postgres-user: ${{ steps.postgres-config.outputs.postgres-user }}
+      postgres-password: ${{ steps.postgres-config.outputs.postgres-password }}
+      postgres-port: ${{ steps.postgres-config.outputs.postgres-port }}
+      postgres-extensions: ${{ steps.postgres-config.outputs.postgres-extensions }}
+      postgres-init-sql: ${{ steps.postgres-config.outputs.postgres-init-sql }}
+      postgres-initdb-args: ${{ steps.postgres-config.outputs.postgres-initdb-args }}
+      postgres-url-env: ${{ steps.postgres-config.outputs.postgres-url-env }}
+      postgres-health-retries: ${{ steps.postgres-config.outputs.postgres-health-retries }}
+      postgres-health-interval: ${{ steps.postgres-config.outputs.postgres-health-interval }}
+      postgres-health-timeout: ${{ steps.postgres-config.outputs.postgres-health-timeout }}
       is-fork-pr: ${{ steps.fork-detection.outputs.is-fork-pr }}
       fork-security-mode: ${{ steps.fork-detection.outputs.fork-security-mode }}
       completion-report-enabled: ${{ steps.config.outputs.completion-report-enabled }}
@@ -382,6 +434,7 @@ jobs:
             .github/workflows/fortress.yml
             .github/actions/load-env
             .github/actions/configure-redis
+            .github/actions/configure-postgres
             .github/actions/extract-module-dir
             .github/actions/setup-magex
             magefiles/
@@ -785,6 +838,14 @@ jobs:
         with:
           env-json: ${{ steps.load-env.outputs.env-json }}
       # --------------------------------------------------------------------
+      # Configure the opt-in PostgreSQL service using composite action
+      # --------------------------------------------------------------------
+      - name: 🐘 Configure PostgreSQL Service
+        id: postgres-config
+        uses: ./.github/actions/configure-postgres
+        with:
+          env-json: ${{ steps.load-env.outputs.env-json }}
+      # --------------------------------------------------------------------
       # Build the configuration summary (Part 1: Compact Overview)
       # --------------------------------------------------------------------
       - name: 📋 Build Configuration Summary (Part 1)
@@ -910,6 +971,8 @@ jobs:
         id: config-summary-part2
         env:
           ENV_JSON: ${{ steps.load-env.outputs.env-json }}
+          POSTGRES_ENABLED: ${{ steps.postgres-config.outputs.postgres-enabled }}
+          POSTGRES_IMAGE: ${{ steps.postgres-config.outputs.postgres-image }}
         run: |
           MATRIX_JSON='${{ steps.matrix.outputs.matrix }}'
           MATRIX_COUNT=$(echo "$MATRIX_JSON" | jq '.include | length')
@@ -948,6 +1011,11 @@ jobs:
           echo "| **Static Analysis** | $([ "${{ env.ENABLE_STATIC_ANALYSIS }}" == "true" ] && echo "✅" || echo "❌") | $([ "${{ env.ENABLE_STATIC_ANALYSIS }}" == "true" ] && echo "go vet" || echo "Skipped") |" >> $GITHUB_STEP_SUMMARY
           echo "| **YAML Linting** | $([ "${{ env.ENABLE_YAML_LINT }}" == "true" ] && echo "✅" || echo "❌") | $([ "${{ env.ENABLE_YAML_LINT }}" == "true" ] && echo "yamlfmt" || echo "Skipped") |" >> $GITHUB_STEP_SUMMARY
           echo "| **Redis Service** | $([ "${{ steps.redis-config.outputs.redis-enabled }}" == "true" ] && echo "✅" || echo "❌") | $([ "${{ steps.redis-config.outputs.redis-enabled }}" == "true" ] && echo "Redis ${{ env.REDIS_VERSION }}" || echo "Not available") |" >> $GITHUB_STEP_SUMMARY
+          if [[ "$POSTGRES_ENABLED" == "true" ]]; then
+            echo "| **PostgreSQL Service** | ✅ | \`${POSTGRES_IMAGE%%@*}\` |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| **PostgreSQL Service** | ❌ | Not available |" >> $GITHUB_STEP_SUMMARY
+          fi
           # Go docs are published by the release job, so ENABLE_RELEASE=false skips them too
           if [[ "${{ env.ENABLE_GODOCS_PUBLISHING }}" != "true" ]]; then
             GODOCS_STATUS="❌"; GODOCS_IMPACT="Skipped"
@@ -967,6 +1035,13 @@ jobs:
         id: config-summary-part3
         env:
           ENV_JSON: ${{ steps.load-env.outputs.env-json }}
+          POSTGRES_ENABLED: ${{ steps.postgres-config.outputs.postgres-enabled }}
+          POSTGRES_IMAGE: ${{ steps.postgres-config.outputs.postgres-image }}
+          POSTGRES_DB: ${{ steps.postgres-config.outputs.postgres-db }}
+          POSTGRES_PORT: ${{ steps.postgres-config.outputs.postgres-port }}
+          POSTGRES_EXTENSIONS: ${{ steps.postgres-config.outputs.postgres-extensions }}
+          POSTGRES_INIT_SQL: ${{ steps.postgres-config.outputs.postgres-init-sql }}
+          POSTGRES_URL_ENV: ${{ steps.postgres-config.outputs.postgres-url-env }}
         run: |
           # Benchmark Configuration (collapsed, only if enabled)
           if [[ "${{ env.ENABLE_BENCHMARKS }}" == "true" ]]; then
@@ -1015,6 +1090,25 @@ jobs:
             echo "" >> $GITHUB_STEP_SUMMARY
             echo "</details>" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # PostgreSQL Service Configuration (collapsed, only if enabled)
+          if [[ "$POSTGRES_ENABLED" == "true" ]]; then
+            {
+              echo "<details>"
+              echo "<summary>🐘 PostgreSQL Service</summary>"
+              echo ""
+              echo "| Setting | Value |"
+              echo "|---------|-------|"
+              echo "| **Image** | \`$POSTGRES_IMAGE\` |"
+              echo "| **Connection** | 127.0.0.1:$POSTGRES_PORT/$POSTGRES_DB |"
+              echo "| **Extensions** | ${POSTGRES_EXTENSIONS:-none} |"
+              echo "| **Init SQL** | ${POSTGRES_INIT_SQL:-none} |"
+              echo "| **URL exported as** | \`$POSTGRES_URL_ENV\` |"
+              echo ""
+              echo "</details>"
+              echo ""
+            } >> $GITHUB_STEP_SUMMARY
           fi
       # --------------------------------------------------------------------
       # Build the configuration summary (Part 4: Pre-commit and Security)

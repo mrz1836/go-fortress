@@ -100,6 +100,71 @@ on:
         required: false
         type: string
         default: "true"
+      postgres-enabled:
+        description: "Whether the PostgreSQL service is enabled"
+        required: false
+        type: string
+        default: "false"
+      postgres-image:
+        description: "PostgreSQL Docker image reference (required when postgres-enabled is true)"
+        required: false
+        type: string
+        default: ""
+      postgres-db:
+        description: "PostgreSQL database created at container startup"
+        required: false
+        type: string
+        default: "test"
+      postgres-user:
+        description: "PostgreSQL superuser created at container startup"
+        required: false
+        type: string
+        default: "test"
+      postgres-password:
+        description: "PostgreSQL test password (fixed CI test credential, not a secret)"
+        required: false
+        type: string
+        default: "test"
+      postgres-port:
+        description: "Host port mapped to the PostgreSQL container's 5432"
+        required: false
+        type: string
+        default: "5432"
+      postgres-extensions:
+        description: "Comma-separated PostgreSQL extensions to create"
+        required: false
+        type: string
+        default: ""
+      postgres-init-sql:
+        description: "Comma-separated SQL files to run after the extensions"
+        required: false
+        type: string
+        default: ""
+      postgres-initdb-args:
+        description: "Extra initdb arguments (POSTGRES_INITDB_ARGS)"
+        required: false
+        type: string
+        default: ""
+      postgres-url-env:
+        description: "Environment variable that receives the PostgreSQL connection URL"
+        required: false
+        type: string
+        default: "DATABASE_URL"
+      postgres-health-retries:
+        description: "PostgreSQL health check retry count"
+        required: false
+        type: string
+        default: "10"
+      postgres-health-interval:
+        description: "PostgreSQL health check interval in seconds"
+        required: false
+        type: string
+        default: "2"
+      postgres-health-timeout:
+        description: "PostgreSQL health check timeout in seconds"
+        required: false
+        type: string
+        default: "5"
       go-sum-file:
         description: "Path to go.sum file for dependency verification"
         required: true
@@ -141,6 +206,19 @@ jobs:
       redis-health-interval: ${{ inputs.redis-health-interval }}
       redis-health-timeout: ${{ inputs.redis-health-timeout }}
       redis-trust-service-health: ${{ inputs.redis-trust-service-health }}
+      postgres-enabled: ${{ inputs.postgres-enabled }}
+      postgres-image: ${{ inputs.postgres-image }}
+      postgres-db: ${{ inputs.postgres-db }}
+      postgres-user: ${{ inputs.postgres-user }}
+      postgres-password: ${{ inputs.postgres-password }}
+      postgres-port: ${{ inputs.postgres-port }}
+      postgres-extensions: ${{ inputs.postgres-extensions }}
+      postgres-init-sql: ${{ inputs.postgres-init-sql }}
+      postgres-initdb-args: ${{ inputs.postgres-initdb-args }}
+      postgres-url-env: ${{ inputs.postgres-url-env }}
+      postgres-health-retries: ${{ inputs.postgres-health-retries }}
+      postgres-health-interval: ${{ inputs.postgres-health-interval }}
+      postgres-health-timeout: ${{ inputs.postgres-health-timeout }}
       go-sum-file: ${{ inputs.go-sum-file }}
     secrets:
       github-token: ${{ secrets.github-token }}

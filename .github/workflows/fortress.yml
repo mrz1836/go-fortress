@@ -284,6 +284,19 @@ jobs:
       redis-health-interval: ${{ needs.setup.outputs.redis-health-interval }}
       redis-health-timeout: ${{ needs.setup.outputs.redis-health-timeout }}
       redis-trust-service-health: ${{ needs.setup.outputs.redis-trust-service-health }}
+      postgres-enabled: ${{ needs.setup.outputs.postgres-enabled }}
+      postgres-image: ${{ needs.setup.outputs.postgres-image }}
+      postgres-db: ${{ needs.setup.outputs.postgres-db }}
+      postgres-user: ${{ needs.setup.outputs.postgres-user }}
+      postgres-password: ${{ needs.setup.outputs.postgres-password }}
+      postgres-port: ${{ needs.setup.outputs.postgres-port }}
+      postgres-extensions: ${{ needs.setup.outputs.postgres-extensions }}
+      postgres-init-sql: ${{ needs.setup.outputs.postgres-init-sql }}
+      postgres-initdb-args: ${{ needs.setup.outputs.postgres-initdb-args }}
+      postgres-url-env: ${{ needs.setup.outputs.postgres-url-env }}
+      postgres-health-retries: ${{ needs.setup.outputs.postgres-health-retries }}
+      postgres-health-interval: ${{ needs.setup.outputs.postgres-health-interval }}
+      postgres-health-timeout: ${{ needs.setup.outputs.postgres-health-timeout }}
       go-sum-file: ${{ needs.setup.outputs.go-sum-file }}
     secrets:
       github-token: ${{ github.event.pull_request.head.repo.fork != true && (secrets.GH_PRIVATE_REPO_TOKEN || secrets.GITHUB_TOKEN) || '' }}
@@ -317,6 +330,19 @@ jobs:
       redis-health-interval: ${{ needs.setup.outputs.redis-health-interval }}
       redis-health-timeout: ${{ needs.setup.outputs.redis-health-timeout }}
       redis-trust-service-health: ${{ needs.setup.outputs.redis-trust-service-health }}
+      postgres-enabled: ${{ needs.setup.outputs.postgres-enabled }}
+      postgres-image: ${{ needs.setup.outputs.postgres-image }}
+      postgres-db: ${{ needs.setup.outputs.postgres-db }}
+      postgres-user: ${{ needs.setup.outputs.postgres-user }}
+      postgres-password: ${{ needs.setup.outputs.postgres-password }}
+      postgres-port: ${{ needs.setup.outputs.postgres-port }}
+      postgres-extensions: ${{ needs.setup.outputs.postgres-extensions }}
+      postgres-init-sql: ${{ needs.setup.outputs.postgres-init-sql }}
+      postgres-initdb-args: ${{ needs.setup.outputs.postgres-initdb-args }}
+      postgres-url-env: ${{ needs.setup.outputs.postgres-url-env }}
+      postgres-health-retries: ${{ needs.setup.outputs.postgres-health-retries }}
+      postgres-health-interval: ${{ needs.setup.outputs.postgres-health-interval }}
+      postgres-health-timeout: ${{ needs.setup.outputs.postgres-health-timeout }}
       go-sum-file: ${{ needs.setup.outputs.go-sum-file }}
     secrets:
       github-token: ${{ github.event.pull_request.head.repo.fork != true && (secrets.GH_PRIVATE_REPO_TOKEN || secrets.GITHUB_TOKEN) || '' }}
