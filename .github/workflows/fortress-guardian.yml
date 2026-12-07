@@ -426,6 +426,7 @@ jobs:
               FAILED=$(grep -c '"status":"fail"' "$JSONL_FILE" 2>/dev/null) || FAILED=0
               ERRORS=$(grep -c '"status":"error"' "$JSONL_FILE" 2>/dev/null) || ERRORS=0
               SKIPPED=$(grep -c '"status":"skip"' "$JSONL_FILE" 2>/dev/null) || SKIPPED=0
+              RETRIED=$(grep '"type":"run_end"' "$JSONL_FILE" | jq -r '.retried // 0') || RETRIED=0
 
               echo "### Summary: ${PASSED}/${TOTAL} scenarios passed"
               echo ""
@@ -443,6 +444,7 @@ jobs:
               echo "| ❌ Failed | $FAILED |"
               echo "| 💥 Errors | $ERRORS |"
               echo "| ⏭️ Skipped | $SKIPPED |"
+              echo "| 🔁 Retried | $RETRIED |"
               echo "| **Total** | **$TOTAL** |"
               echo ""
 
@@ -535,7 +537,9 @@ jobs:
                   STATUS=$(echo "$line" | jq -r '.status // "unknown"')
                   ERROR=$(echo "$line" | jq -r '.error // "No error message"')
                   MISSING=$(echo "$line" | jq -r '.missing_patterns // []')
-                  OUTPUT=$(echo "$line" | jq -r '.output // ""' | head -c 500)
+                  # Guardian keeps the last lines of act's output for every scenario that did
+                  # not pass (size-capped, secrets masked); see guardian/README.md
+                  OUTPUT=$(echo "$line" | jq -r '.output_tail // ""')
 
                   echo "### ❌ $SCENARIO_ID ($STATUS)"
                   echo ""
@@ -555,15 +559,29 @@ jobs:
 
                   if [[ -n "$OUTPUT" ]] && [[ "$OUTPUT" != "null" ]]; then
                     echo "<details>"
-                    echo "<summary>Output (truncated)</summary>"
+                    echo "<summary>act output (last lines)</summary>"
                     echo ""
-                    echo '```'
+                    echo '````text'
                     echo "$OUTPUT"
-                    echo '```'
+                    echo '````'
                     echo "</details>"
                     echo ""
                   fi
                 done
+              fi
+
+              # Retried scenarios: act failed to start the job before any step ran, and
+              # Guardian ran the scenario again (the final status is the retry's)
+              RETRIED_LINES=$(grep '"type":"scenario"' "$JSONL_FILE" | jq -c 'select(.retries != null)') || RETRIED_LINES=""
+              if [[ -n "$RETRIED_LINES" ]]; then
+                echo "---"
+                echo ""
+                echo "## 🔁 Retried Scenarios"
+                echo ""
+                echo "| Scenario | Final status | Failed attempt | Reason |"
+                echo "|----------|--------------|----------------|--------|"
+                echo "$RETRIED_LINES" | jq -r '. as $s | .retries[] | "| \($s.id) | \($s.status) | \(.attempt) (\(.duration_ms)ms) | \(.reason) |"'
+                echo ""
               fi
 
             } >> "$GITHUB_STEP_SUMMARY"

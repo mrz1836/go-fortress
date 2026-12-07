@@ -26,7 +26,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -57,6 +59,8 @@ type Guardian struct {
 	policy      *policy.Engine
 	reporters   *reporter.Registry
 	scenarios   *scenarios.Registry
+	redactor    *runner.Redactor // Masks secrets and local paths in act output tails
+	log         io.Writer        // Progress messages during a run (retries); os.Stderr when nil
 }
 
 // ScenarioOptions configures single scenario execution.
@@ -84,6 +88,8 @@ func New(ctx context.Context, cfg *Config) (*Guardian, error) {
 		validators: validator.NewRegistry(),
 		reporters:  reporter.NewRegistry(),
 		scenarios:  scenarios.NewRegistry(),
+		redactor:   newOutputRedactor(),
+		log:        os.Stderr,
 	}
 
 	// Initialize policy engine
@@ -536,31 +542,70 @@ func (g *Guardian) executeScenario(ctx context.Context, s *scenarios.Scenario, o
 
 	result := g.executeScenarioOnce(ctx, s, opts, timeout)
 
+	var retries []reporter.RetryRecord
+
 	for attempt := 1; attempt <= g.config.FlakeRetries && g.isFlakeFastFail(result, s); attempt++ {
+		retry := reporter.RetryRecord{
+			Attempt:    attempt,
+			Reason:     "fast failure without any expected output",
+			Duration:   result.Duration,
+			OutputTail: result.OutputTail,
+		}
+		retries = append(retries, retry)
+		g.logRetry(s.ID, &retry)
+
 		// Brief backoff between attempts. Wakes early if the parent ctx is canceled
 		// or the per-scenario timeout fires.
 		if g.config.FlakeRetryBackoff > 0 {
 			select {
 			case <-ctx.Done():
+				result.Retries = retries
 				return result, nil
 			case <-time.After(g.config.FlakeRetryBackoff):
 			}
 		}
 
-		fmt.Fprintf(os.Stderr,
-			"  [RETRY %d/%d] %s flaky fast-fail in %v (act/Docker startup race?) — retrying\n",
-			attempt, g.config.FlakeRetries, s.ID, result.Duration)
-
 		result = g.executeScenarioOnce(ctx, s, opts, timeout)
 
 		if result.Status == reporter.ResultPass {
-			fmt.Fprintf(os.Stderr,
-				"  [RETRY-PASS] %s passed on attempt %d\n", s.ID, attempt+1)
-			return result, nil
+			_, _ = fmt.Fprintf(g.logWriter(), "  [RETRY-PASS] %s passed on attempt %d\n", s.ID, attempt+1)
+			break
 		}
 	}
 
+	result.Retries = retries
+
 	return result, nil
+}
+
+// logRetry writes a retry notice, with the failed attempt's act output tail,
+// to the Guardian log.
+func (g *Guardian) logRetry(id string, retry *reporter.RetryRecord) {
+	w := g.logWriter()
+
+	_, _ = fmt.Fprintf(w, "  [RETRY %d/%d] %s attempt %d failed in %v: %s; retrying\n",
+		retry.Attempt, g.config.FlakeRetries, id, retry.Attempt, retry.Duration, retry.Reason)
+
+	if retry.OutputTail == "" {
+		_, _ = fmt.Fprintf(w, "      act printed no output\n")
+		return
+	}
+
+	_, _ = fmt.Fprintf(w, "      act output (tail):\n")
+
+	for _, line := range strings.Split(retry.OutputTail, "\n") {
+		_, _ = fmt.Fprintf(w, "        | %s\n", line)
+	}
+}
+
+// logWriter returns where run progress messages go: the configured writer, or
+// os.Stderr.
+func (g *Guardian) logWriter() io.Writer {
+	if g.log != nil {
+		return g.log
+	}
+
+	return os.Stderr
 }
 
 // executeScenarioOnce runs a single attempt and validates the result.
@@ -599,7 +644,32 @@ func (g *Guardian) executeScenarioOnce(ctx context.Context, s *scenarios.Scenari
 	// Validate against expected results
 	result.Status, result.MatchedPatterns, result.MissingPatterns = s.Validate(runResult)
 
+	// Keep the end of act's output for anything that did not pass: it is the only
+	// record of why act or the job failed. Passing scenarios stay quiet.
+	if result.Status != reporter.ResultPass {
+		result.OutputTail = runner.OutputTail(g.redactor.Redact(runResult.Output),
+			runner.DefaultTailLines, runner.DefaultTailBytes)
+	}
+
 	return result
+}
+
+// newOutputRedactor builds the Redactor for act output from the process
+// environment, the home directory, and the working directory (the repository
+// root when Guardian runs through magex). A directory that cannot be determined
+// is simply not shortened.
+func newOutputRedactor() *runner.Redactor {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+
+	wd, err := os.Getwd()
+	if err != nil {
+		wd = ""
+	}
+
+	return runner.NewRedactor(os.Environ(), home, wd)
 }
 
 // isFlakeFastFail returns true when a failed scenario matches the act/Docker
@@ -658,6 +728,11 @@ func (g *Guardian) calculateSummary(report *reporter.Report) reporter.ReportSumm
 			summary.SkippedScenarios++
 		case reporter.ResultError:
 			summary.ErrorScenarios++
+		}
+
+		if len(r.Retries) > 0 {
+			summary.RetriedScenarios++
+			summary.Retries += len(r.Retries)
 		}
 	}
 

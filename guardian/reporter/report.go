@@ -83,6 +83,10 @@ type ScenarioResult struct {
 	// Truncated if exceeds limit.
 	Output string `json:"output,omitempty"`
 
+	// OutputTail is the end of act's combined output, kept only when the scenario
+	// did not pass. Secrets are masked and local paths shortened.
+	OutputTail string `json:"output_tail,omitempty"`
+
 	// MatchedPatterns lists which expected patterns were found.
 	MatchedPatterns []string `json:"matched_patterns,omitempty"`
 
@@ -94,6 +98,26 @@ type ScenarioResult struct {
 
 	// LogPath is the path to the full log file.
 	LogPath string `json:"log_path,omitempty"`
+
+	// Retries records the attempts that act failed to start and Guardian retried.
+	// The other fields describe the final attempt.
+	Retries []RetryRecord `json:"retries,omitempty"`
+}
+
+// RetryRecord describes one scenario attempt that failed while act was starting
+// the job, before any job step ran, and was therefore retried.
+type RetryRecord struct {
+	// Attempt is the 1-based number of the failed attempt.
+	Attempt int `json:"attempt"`
+
+	// Reason names the infrastructure failure that act's output matched.
+	Reason string `json:"reason"`
+
+	// Duration is how long the failed attempt took.
+	Duration time.Duration `json:"duration"`
+
+	// OutputTail is the end of act's output for the failed attempt.
+	OutputTail string `json:"output_tail,omitempty"`
 }
 
 // ResultStatus indicates scenario outcome.
@@ -138,6 +162,12 @@ type ReportSummary struct {
 
 	// ErrorScenarios is scenarios that had execution errors.
 	ErrorScenarios int `json:"error_scenarios"`
+
+	// RetriedScenarios is scenarios that were retried after act failed to start them.
+	RetriedScenarios int `json:"retried_scenarios"`
+
+	// Retries is the total number of retries across all scenarios.
+	Retries int `json:"retries"`
 
 	// TotalFindings from static validation.
 	TotalFindings int `json:"total_findings"`
