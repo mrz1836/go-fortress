@@ -57,7 +57,7 @@ on:
         type: string
         default: "false"
       migration-apply-enabled:
-        description: "Whether the migration apply check (fresh and upgrade) runs"
+        description: "Whether the migration apply check (fresh, upgrade, schema comparison) runs"
         required: false
         type: string
         default: "false"
@@ -188,10 +188,13 @@ jobs:
   # ----------------------------------------------------------------------------------
   # Migration Apply Check (PostgreSQL)
   #
-  # Runs MAGE_X_MIGRATE_COMMAND against a disposable PostgreSQL database on a fresh
-  # database and as an upgrade from the latest release tag (the tag's migrations
-  # first, then this commit's), so a migration that only fails on existing data or
-  # on a schema built by an earlier release is caught before merge.
+  # Runs MAGE_X_MIGRATE_COMMAND against scratch PostgreSQL databases in three phases:
+  # on a fresh database; as an upgrade from the latest release tag below HEAD (the
+  # tag's migrations first, then this commit's), which catches a new migration that
+  # only fails on a schema built by an earlier release; and a pg_dump --schema-only
+  # comparison of the two, which catches an edit to a released migration (the upgrade
+  # skips files it already applied). pg_dump runs in the service container through
+  # MAGE_X_POSTGRES_CONTAINER. Each scratch database must gain at least one table.
   #
   # The PostgreSQL service is always on in this job (the check needs it) and uses the
   # configured image, credentials, port, and health check from 20-postgres.env,
@@ -270,10 +273,11 @@ jobs:
         run: magex postgres:setup
 
       # --------------------------------------------------------------------
-      # Apply the migrations: fresh database, then upgrade from the latest
-      # release tag (annotations and step summary come from magex)
+      # Apply the migrations: fresh database, upgrade from the latest release
+      # tag, then compare the two schemas (annotations and step summary come
+      # from magex; pg_dump runs in the service container)
       # --------------------------------------------------------------------
-      - name: 🐘 Apply migrations (fresh and upgrade)
+      - name: 🐘 Apply migrations (fresh, upgrade, schema comparison)
         env:
           MAGE_X_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: magex migrations:apply

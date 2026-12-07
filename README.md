@@ -401,7 +401,7 @@ fortress.yml (Main Orchestrator)
 │
 ├── contract-checks ──────────────► fortress-contract-checks.yml
 │   ├── migrations-lint             • squawk migration lint (opt-in)
-│   └── migrations-apply            • Fresh + upgrade apply check (opt-in)
+│   └── migrations-apply            • Fresh, upgrade, schema check (opt-in)
 │
 ├── status-check ─────────────────► Final validation (always runs)
 │
@@ -721,7 +721,7 @@ MAGE_X_MIGRATE_COMMAND="go run ./cmd/migrate"     # Required by the apply check
 ```
 
 - **Migration lint** runs [squawk](https://github.com/sbdchd/squawk), downloaded by MAGE-X at a pinned version and verified against pinned SHA-256 digests, on the migrations changed against the pull request base (`MAGE_X_MIGRATION_LINT_CHANGED_ONLY=false` lints them all). It fails on statements that are unsafe on a live database, such as `CREATE INDEX` without `CONCURRENTLY` or a column type change, and reports each finding as an annotation titled `squawk/<rule>`.
-- **Migration apply check** starts a PostgreSQL service from the `20-postgres.env` settings (no need for `ENABLE_POSTGRES_SERVICE`), then runs `MAGE_X_MIGRATE_COMMAND` on a fresh database and as an upgrade from the latest release tag (`MAGE_X_MIGRATE_BASE_REF` overrides the starting point). It needs a Linux `PRIMARY_RUNNER`.
+- **Migration apply check** starts a PostgreSQL service from the `20-postgres.env` settings (no need for `ENABLE_POSTGRES_SERVICE`) and runs `MAGE_X_MIGRATE_COMMAND`, which gets the scratch database URL in `DATABASE_URL`, in three phases: on a fresh database; as an upgrade from the latest release tag below `HEAD` (`MAGE_X_MIGRATE_BASE_REF` overrides the starting point); and a `pg_dump --schema-only` comparison of the two databases (`MAGE_X_MIGRATE_SCHEMA_COMPARE`), which catches edits to migrations that were already released. Each scratch database must gain at least one table. It needs a Linux `PRIMARY_RUNNER`. To pass the URL as an argument, single-quote the setting so it expands when the command runs, not when the env files load: `MAGE_X_MIGRATE_COMMAND='migrate -path db/migrations -database ${DATABASE_URL} up'`.
 
 The job takes no secrets and has read-only access, so it also runs on fork pull requests. With both switches off it is skipped and the rest of the pipeline is unchanged; when it runs, a failure blocks the `🎯 All Tests Passed` check.
 
