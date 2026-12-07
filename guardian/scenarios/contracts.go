@@ -5,8 +5,9 @@ import "time"
 // Contract scenarios test the opt-in checks of the contract-checks workflow:
 // migration lint (magex migrations:lint, squawk), the migration apply check
 // (magex migrations:apply against a PostgreSQL service: fresh, upgrade, and schema
-// comparison phases), and the OpenAPI checks (magex openapi:breaking and
-// openapi:changelog with oasdiff, magex openapi:lint with vacuum).
+// comparison phases), the OpenAPI checks (magex openapi:breaking and
+// openapi:changelog with oasdiff, magex openapi:lint with vacuum), and the
+// generated-code drift check (magex generate:check).
 
 const (
 	// migrationsLintFixture holds the migrations-lint fixture shared by MIG-001 to MIG-003.
@@ -18,10 +19,14 @@ const (
 	// openapiContractFixture holds the openapi-contract fixture shared by OAS-001 to OAS-007.
 	openapiContractFixture = ".github/ci-tester/fixtures/openapi-contract"
 
+	// generateDriftFixture holds the generate-drift fixture shared by GEN-001 and GEN-002.
+	generateDriftFixture = ".github/ci-tester/fixtures/generate-drift"
+
 	// contractsTimeout covers a cold start: downloading Go, building magex from
 	// MAGEX_REF, and then downloading squawk (migration lint), pulling the
 	// PostgreSQL image and compiling the fixture's migration runner (migration
-	// apply), or installing oasdiff (OpenAPI breaking check).
+	// apply), installing oasdiff (OpenAPI breaking check), or compiling the
+	// fixture's generator (generated code).
 	contractsTimeout = 300 * time.Second
 
 	// openapiLintTimeout covers the same cold start plus `go install` of vacuum,
@@ -79,9 +84,17 @@ const (
 	noBlockingChanges  = `No blocking OpenAPI breaking changes in 1 spec`
 	openapiLintFailed  = `OpenAPI lint findings at or above the fail severity: 1 finding at or above severity "error"`
 
+	// magex generate:check output for the generate-drift fixture.
+	generateUpToDate  = "Generated code is up to date: `magex generate` changed no files"
+	generateOutOfDate = `Generated code is out of date`
+	generateDriftNote = `generated code drift`
+	generateFixHint   = "run `magex generate` and commit"
+	generateDirtyTree = `working tree is not clean`
+
 	tagContracts  = "contracts"
 	tagMigrations = "migrations"
 	tagOpenapi    = "openapi"
+	tagGenerate   = "generate"
 	tagSlow       = "slow"
 )
 
@@ -248,6 +261,7 @@ func registerContractScenarios(r *Registry) {
 	})
 
 	registerOpenapiScenarios(r)
+	registerGeneratedCodeScenarios(r)
 }
 
 // registerOpenapiScenarios registers OAS-001 to OAS-007, one per job of the
@@ -424,5 +438,55 @@ func registerOpenapiScenarios(r *Registry) {
 		},
 		Timeout: openapiLintTimeout,
 		Tags:    []string{tagContracts, tagOpenapi, "vacuum", tagSlow},
+	})
+}
+
+// registerGeneratedCodeScenarios registers GEN-001 and GEN-002, one per job of the
+// generate-drift fixture.
+func registerGeneratedCodeScenarios(r *Registry) {
+	// GEN-001: a generated file left stale by a version bump fails the check
+	r.Register(&Scenario{
+		ID:          "GEN-001",
+		Category:    CategoryTooling,
+		Description: "Generated code check fails when go generate changes a committed file",
+		FixturePath: generateDriftFixture,
+		Workflow:    workflowCI,
+		Job:         "stale",
+		Expected: ExpectedResult{
+			Status: StatusFailure,
+			LogPatterns: []string{
+				// The generator ran on the bumped version.txt...
+				`gen: wrote version_gen\.go for version 1\.3\.0`,
+				// ...and magex annotated the file it changed, showed the change, and named the fix.
+				`::error file=version_gen\.go,title=` + generateDriftNote + "::modified by `magex generate`",
+				`\+const Version = "1\.3\.0"`,
+				generateFixHint,
+			},
+			// A dirty tree fails before generating anything, for another reason.
+			ExcludePatterns: []string{generateUpToDate, generateDirtyTree},
+		},
+		Timeout: contractsTimeout,
+		Tags:    []string{tagContracts, tagGenerate, tagSlow},
+	})
+
+	// GEN-002: generated code that matches its input passes the check
+	r.Register(&Scenario{
+		ID:          "GEN-002",
+		Category:    CategoryTooling,
+		Description: "Generated code check passes when go generate changes no file",
+		FixturePath: generateDriftFixture,
+		Workflow:    workflowCI,
+		Job:         "fresh",
+		Expected: ExpectedResult{
+			Status: StatusSuccess,
+			LogPatterns: []string{
+				// The generator must have run: finding no directive would pass too.
+				`gen: wrote version_gen\.go for version 1\.2\.0`,
+				generateUpToDate,
+			},
+			ExcludePatterns: []string{generateOutOfDate, generateDriftNote, generateDirtyTree},
+		},
+		Timeout: contractsTimeout,
+		Tags:    []string{tagContracts, tagGenerate, tagSlow},
 	})
 }
