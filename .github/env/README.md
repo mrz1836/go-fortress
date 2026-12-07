@@ -15,6 +15,7 @@ Configuration is split into domain-specific files loaded in numeric order. Later
 ├── 10-coverage.env       # go-coverage settings
 ├── 10-mage-x.env         # MAGE-X build system configuration
 ├── 10-migrations.env     # Migration lint (squawk) and apply checks (opt-in)
+├── 10-openapi.env        # OpenAPI breaking check (oasdiff) and lint (vacuum) (opt-in)
 ├── 10-pre-commit.env     # go-pre-commit settings
 ├── 10-security.env       # Gitleaks, Nancy, Govulncheck
 ├── 20-postgres.env       # PostgreSQL service configuration (opt-in)
@@ -31,7 +32,7 @@ Configuration is split into domain-specific files loaded in numeric order. Later
 | Prefix | Purpose | Examples |
 |--------|---------|----------|
 | `00-` | Core / foundation | Go versions, runners, feature flags |
-| `10-` | Tool configuration | mage-x, coverage, migrations, pre-commit, security |
+| `10-` | Tool configuration | mage-x, coverage, migrations, openapi, pre-commit, security |
 | `20-` | Services & workflows | Redis, PostgreSQL, workflow automation |
 | `90-` | Project overrides | Project-specific settings (not synced) |
 | `99-` | Local development | Machine-specific (gitignored) |
