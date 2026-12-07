@@ -934,7 +934,7 @@ jobs:
           if [[ "$MIGRATION_APPLY" == "true" ]]; then
             MIGRATE_COMMAND="${MAGE_X_MIGRATE_COMMAND:-}"
             if [[ -z "${MIGRATE_COMMAND//[[:space:]]/}" ]]; then
-              fail "ENABLE_MIGRATION_APPLY_CHECK=true needs MAGE_X_MIGRATE_COMMAND, the command that applies the migrations (e.g. \"go run ./cmd/migrate\")"
+              fail "ENABLE_MIGRATION_APPLY_CHECK=true needs MAGE_X_MIGRATE_COMMAND, the command that applies the migrations (e.g. MAGE_X_MIGRATE_COMMAND='go run ./cmd/migrate')"
             fi
             RUNNER="${PRIMARY_RUNNER:-}"
             RUNNER_LOWER=$(printf '%s' "$RUNNER" | tr '[:upper:]' '[:lower:]')
