@@ -728,8 +728,8 @@ Optional checks for PostgreSQL schema migrations, run by the `contract-checks` j
 ENABLE_MIGRATION_LINT=true                        # magex migrations:lint (squawk)
 ENABLE_MIGRATION_APPLY_CHECK=true                 # magex migrations:apply
 MAGE_X_MIGRATION_PATHS=db/migrations/**/*.sql     # Comma-separated globs
-# Required by the apply check (a comment never follows a quoted value)
-MAGE_X_MIGRATE_COMMAND="go run ./cmd/migrate"
+# Required by the apply check (single-quote command values; a comment never follows them)
+MAGE_X_MIGRATE_COMMAND='go run ./cmd/migrate'
 ```
 
 - **Migration lint** runs [squawk](https://github.com/sbdchd/squawk), downloaded by MAGE-X at a pinned version and verified against pinned SHA-256 digests, on the migrations changed against the pull request base (`MAGE_X_MIGRATION_LINT_CHANGED_ONLY=false` lints them all). It fails on statements that are unsafe on a live database, such as `CREATE INDEX` without `CONCURRENTLY` or a column type change, and reports each finding as an annotation titled `squawk/<rule>`. Tag pushes skip it with a notice: a new tag has no comparison base, and the pull request already linted its migrations.
@@ -772,8 +772,8 @@ An optional check that committed generated code is up to date, run by the `gener
 ```bash
 # In .github/env/90-project.env (defaults live in .github/env/10-generate.env)
 ENABLE_GENERATED_CODE_CHECK=true                  # magex generate:check
-# go generate in every module (the default; a comment never follows a quoted value)
-MAGE_X_GENERATE_COMMAND="magex generate"
+# go generate in every module (the default; single-quote command values)
+MAGE_X_GENERATE_COMMAND='magex generate'
 ```
 
 `magex generate:check` runs the generation command on the clean checkout and fails when it changes, adds, or deletes any file, with an annotation on each out-of-date file and the diff in the log and step summary. Run `magex generate` and commit the result to fix it. Pin generators as go.mod `tool` directives (`//go:generate go tool stringer ...`); `MAGE_X_GENERATE_TOOLS` lists `module@vX.Y.Z` generators (exact versions only) that MAGE-X installs and caches instead.

@@ -117,7 +117,8 @@ ENABLE_OPENAPI_LINT=false                       # vacuum
 MAGE_X_OPENAPI_SPECS=api/**/*.yaml,api/**/*.yml,api/**/*.json
 MAGE_X_OPENAPI_BASE=pr-base                     # or last-tag
 ENABLE_GENERATED_CODE_CHECK=false               # 10-generate.env: magex generate:check
-MAGE_X_GENERATE_COMMAND="magex generate"
+# Single-quote command values, with any comment on its own line
+MAGE_X_GENERATE_COMMAND='magex generate'
 ```
 
 The PostgreSQL service and contract checks are documented in `.github/docs/database-checks.md`, including every setting. magex reads `.github/env/*.env` itself, and those values override the shell (use `99-local.env` or `MAGE_X_ENV_PRESERVE` for one-off overrides).
