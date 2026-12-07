@@ -119,7 +119,7 @@ func RegisterAll(r *Registry) {
 	// Service (database) scenarios
 	registerDatabaseScenarios(r)
 
-	// Contract check (migration lint and apply) scenarios
+	// Contract check (migration lint and apply, OpenAPI breaking and lint) scenarios
 	registerContractScenarios(r)
 }
 

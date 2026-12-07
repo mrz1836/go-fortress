@@ -3,9 +3,10 @@ package scenarios
 import "time"
 
 // Contract scenarios test the opt-in checks of the contract-checks workflow:
-// migration lint (magex migrations:lint, squawk) and the migration apply check
+// migration lint (magex migrations:lint, squawk), the migration apply check
 // (magex migrations:apply against a PostgreSQL service: fresh, upgrade, and schema
-// comparison phases).
+// comparison phases), and the OpenAPI checks (magex openapi:breaking and
+// openapi:changelog with oasdiff, magex openapi:lint with vacuum).
 
 const (
 	// migrationsLintFixture holds the migrations-lint fixture shared by MIG-001 to MIG-003.
@@ -14,10 +15,19 @@ const (
 	// migrationsApplyFixture holds the migrations-apply fixture shared by MIG-004 to MIG-006.
 	migrationsApplyFixture = ".github/ci-tester/fixtures/migrations-apply"
 
+	// openapiContractFixture holds the openapi-contract fixture shared by OAS-001 to OAS-007.
+	openapiContractFixture = ".github/ci-tester/fixtures/openapi-contract"
+
 	// contractsTimeout covers a cold start: downloading Go, building magex from
-	// MAGEX_REF, and then either downloading squawk (lint) or pulling the
-	// PostgreSQL image and compiling the fixture's migration runner (apply).
+	// MAGEX_REF, and then downloading squawk (migration lint), pulling the
+	// PostgreSQL image and compiling the fixture's migration runner (migration
+	// apply), or installing oasdiff (OpenAPI breaking check).
 	contractsTimeout = 300 * time.Second
+
+	// openapiLintTimeout covers the same cold start plus `go install` of vacuum,
+	// which builds a large dependency tree from source (about three minutes on its
+	// own under act, against well under a minute for oasdiff).
+	openapiLintTimeout = 600 * time.Second
 
 	// Migration files in the migrations-lint fixture, as magex lists them.
 	unsafeLintMigration = `db/migrations/0002_index_email_and_retype_balance\.sql`
@@ -41,10 +51,57 @@ const (
 	migrateApplied0002   = `migrate: applied 0002_add_widget_color\.sql`
 	migrateAlreadyHas001 = `migrate: already applied 0001_create_widgets\.sql`
 
+	// oasdiff change ids (the annotation titles) in the openapi-contract fixture: the
+	// User response loses a required property and a property changes type, or the
+	// /v1 path is removed.
+	changeRequiredPropertyRemoved = `response-required-property-removed`
+	changePropertyTypeChanged     = `response-property-type-changed`
+	changePathRemoved             = `api-path-removed-without-deprecation`
+
+	// Allow rule reasons as magex reports them for the fixture's specs.
+	reasonMajorBump   = `major version bump \(1\.4\.0 -> 2\.0\.0\)`
+	reasonPreV1       = `pre-v1 \(base info\.version 0\.3\.0\)`
+	reasonPathVersion = `path version bump \(/v1 -> /v2\)`
+	reasonIgnoreFile  = `ignore file \.oasdiff-ignore`
+
+	// Allow rules by name, whatever the versions, for the patterns a scenario excludes.
+	allowRuleMajorBump   = `major version bump \(`
+	allowRulePreV1       = `pre-v1 \(`
+	allowRulePathVersion = `path version bump \(`
+	allowRuleIgnoreFile  = `ignore file `
+
+	// anyAllowedChange matches the reason magex appends to every allowed change.
+	anyAllowedChange = `\[allowed by `
+
+	// Output of magex openapi:breaking and openapi:lint.
+	breakingSinceBase  = `Checking OpenAPI specs for breaking changes since [0-9a-f]{12} \([0-9a-f]{40} via MAGE_X_BASE_REF\)`
+	breakingNotAllowed = `breaking OpenAPI changes are not allowed`
+	noBlockingChanges  = `No blocking OpenAPI breaking changes in 1 spec`
+	openapiLintFailed  = `OpenAPI lint findings at or above the fail severity: 1 finding at or above severity "error"`
+
 	tagContracts  = "contracts"
 	tagMigrations = "migrations"
+	tagOpenapi    = "openapi"
 	tagSlow       = "slow"
 )
+
+// blockedChange matches the error annotation magex prints in GitHub Actions for
+// a breaking change that no rule allows (act prints the workflow command as is).
+func blockedChange(id string) string {
+	return `::error [^\n]*title=` + id + `::`
+}
+
+// allowedChange matches the warning annotation magex prints in GitHub Actions
+// for a breaking change that the rule with reason allows.
+func allowedChange(id, reason string) string {
+	return `::warning [^\n]*title=` + id + `::[^\n]*` + allowedByRule(reason)
+}
+
+// allowedByRule matches a change allowed by the rule with reason, alone or with
+// other rules.
+func allowedByRule(reason string) string {
+	return anyAllowedChange + `[^\]\n]*` + reason
+}
 
 func registerContractScenarios(r *Registry) {
 	// MIG-001: an unsafe migration fails the lint on exactly its two rules
@@ -188,5 +245,184 @@ func registerContractScenarios(r *Registry) {
 		},
 		Timeout: contractsTimeout,
 		Tags:    []string{tagContracts, tagMigrations, "postgres", tagSlow},
+	})
+
+	registerOpenapiScenarios(r)
+}
+
+// registerOpenapiScenarios registers OAS-001 to OAS-007, one per job of the
+// openapi-contract fixture. Every allow rule is on in every job, so each allowed
+// scenario also checks that no other rule matched.
+func registerOpenapiScenarios(r *Registry) {
+	// OAS-001: a breaking change in a minor release fails; the changelog still runs
+	r.Register(&Scenario{
+		ID:          "OAS-001",
+		Category:    CategoryTooling,
+		Description: "OpenAPI breaking check fails on a removed required property and a type change",
+		FixturePath: openapiContractFixture,
+		Workflow:    workflowCI,
+		Job:         "breaking",
+		Expected: ExpectedResult{
+			Status: StatusFailure,
+			LogPatterns: []string{
+				blockedChange(changeRequiredPropertyRemoved),
+				blockedChange(changePropertyTypeChanged),
+				breakingNotAllowed + `: 2 breaking changes are not allowed in api/openapi\.yaml`,
+				// The changelog step runs after the failed check, as in the contract-checks job.
+				`Wrote the OpenAPI changelog to the job summary`,
+			},
+			ExcludePatterns: []string{anyAllowedChange},
+		},
+		Timeout: contractsTimeout,
+		Tags:    []string{tagContracts, tagOpenapi, "oasdiff", tagSlow},
+	})
+
+	// OAS-002: the same change in a major release is allowed
+	r.Register(&Scenario{
+		ID:          "OAS-002",
+		Category:    CategoryTooling,
+		Description: "OpenAPI breaking check allows a breaking change with a major version bump",
+		FixturePath: openapiContractFixture,
+		Workflow:    workflowCI,
+		Job:         "breaking-major",
+		Expected: ExpectedResult{
+			Status: StatusSuccess,
+			LogPatterns: []string{
+				allowedChange(changeRequiredPropertyRemoved, reasonMajorBump),
+				allowedChange(changePropertyTypeChanged, reasonMajorBump),
+				noBlockingChanges + ` \(2 allowed, 0 warning-level\)`,
+			},
+			ExcludePatterns: []string{
+				breakingNotAllowed,
+				allowedByRule(allowRulePreV1),
+				allowedByRule(allowRulePathVersion),
+				allowedByRule(allowRuleIgnoreFile),
+			},
+		},
+		Timeout: contractsTimeout,
+		Tags:    []string{tagContracts, tagOpenapi, "oasdiff", tagSlow},
+	})
+
+	// OAS-003: the same change before 1.0.0 is allowed
+	r.Register(&Scenario{
+		ID:          "OAS-003",
+		Category:    CategoryTooling,
+		Description: "OpenAPI breaking check allows a breaking change while the base is below 1.0.0",
+		FixturePath: openapiContractFixture,
+		Workflow:    workflowCI,
+		Job:         "pre-v1",
+		Expected: ExpectedResult{
+			Status: StatusSuccess,
+			LogPatterns: []string{
+				allowedChange(changeRequiredPropertyRemoved, reasonPreV1),
+				allowedChange(changePropertyTypeChanged, reasonPreV1),
+				noBlockingChanges + ` \(2 allowed, 0 warning-level\)`,
+			},
+			ExcludePatterns: []string{
+				breakingNotAllowed,
+				allowedByRule(allowRuleMajorBump),
+				allowedByRule(allowRulePathVersion),
+				allowedByRule(allowRuleIgnoreFile),
+			},
+		},
+		Timeout: contractsTimeout,
+		Tags:    []string{tagContracts, tagOpenapi, "oasdiff", tagSlow},
+	})
+
+	// OAS-004: removing /v1 is allowed once /v2 exists
+	r.Register(&Scenario{
+		ID:          "OAS-004",
+		Category:    CategoryTooling,
+		Description: "OpenAPI breaking check allows removing /v1 paths when /v2 replaces them",
+		FixturePath: openapiContractFixture,
+		Workflow:    workflowCI,
+		Job:         "path-version",
+		Expected: ExpectedResult{
+			Status: StatusSuccess,
+			LogPatterns: []string{
+				allowedChange(changePathRemoved, reasonPathVersion),
+				noBlockingChanges + ` \(1 allowed, 0 warning-level\)`,
+			},
+			ExcludePatterns: []string{
+				breakingNotAllowed,
+				allowedByRule(allowRuleMajorBump),
+				allowedByRule(allowRulePreV1),
+				allowedByRule(allowRuleIgnoreFile),
+			},
+		},
+		Timeout: contractsTimeout,
+		Tags:    []string{tagContracts, tagOpenapi, "oasdiff", tagSlow},
+	})
+
+	// OAS-005: the OAS-001 change is allowed when .oasdiff-ignore lists it
+	r.Register(&Scenario{
+		ID:          "OAS-005",
+		Category:    CategoryTooling,
+		Description: "OpenAPI breaking check allows breaking changes listed in .oasdiff-ignore",
+		FixturePath: openapiContractFixture,
+		Workflow:    workflowCI,
+		Job:         "ignore-file",
+		Expected: ExpectedResult{
+			Status: StatusSuccess,
+			LogPatterns: []string{
+				allowedChange(changeRequiredPropertyRemoved, reasonIgnoreFile),
+				allowedChange(changePropertyTypeChanged, reasonIgnoreFile),
+				noBlockingChanges + ` \(2 allowed, 0 warning-level\)`,
+			},
+			ExcludePatterns: []string{
+				breakingNotAllowed,
+				allowedByRule(allowRuleMajorBump),
+				allowedByRule(allowRulePreV1),
+				allowedByRule(allowRulePathVersion),
+			},
+		},
+		Timeout: contractsTimeout,
+		Tags:    []string{tagContracts, tagOpenapi, "oasdiff", tagSlow},
+	})
+
+	// OAS-006: additions alone pass without any finding
+	r.Register(&Scenario{
+		ID:          "OAS-006",
+		Category:    CategoryTooling,
+		Description: "OpenAPI breaking check passes a new optional property and a new endpoint",
+		FixturePath: openapiContractFixture,
+		Workflow:    workflowCI,
+		Job:         "additive",
+		Expected: ExpectedResult{
+			Status: StatusSuccess,
+			LogPatterns: []string{
+				// The comparison ran against the fixture's base commit
+				breakingSinceBase,
+				noBlockingChanges + ` \(0 allowed, 0 warning-level\)`,
+				// From the job summary, which act prints after the step
+				`No breaking changes\.`,
+			},
+			ExcludePatterns: []string{
+				breakingNotAllowed,
+				anyAllowedChange,
+				`\[oasdiff warning`,
+			},
+		},
+		Timeout: contractsTimeout,
+		Tags:    []string{tagContracts, tagOpenapi, "oasdiff", tagSlow},
+	})
+
+	// OAS-007: a spec without an info description fails the lint
+	r.Register(&Scenario{
+		ID:          "OAS-007",
+		Category:    CategoryTooling,
+		Description: "OpenAPI lint fails on a spec without an info description",
+		FixturePath: openapiContractFixture,
+		Workflow:    workflowCI,
+		Job:         "lint-bad",
+		Expected: ExpectedResult{
+			Status: StatusFailure,
+			LogPatterns: []string{
+				`::error file=api/openapi\.yaml,line=\d+,col=\d+,title=info-description::`,
+				openapiLintFailed,
+			},
+		},
+		Timeout: openapiLintTimeout,
+		Tags:    []string{tagContracts, tagOpenapi, "vacuum", tagSlow},
 	})
 }

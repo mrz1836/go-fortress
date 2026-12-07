@@ -1,0 +1,58 @@
+openapi: 3.0.3
+# Lint failure: the info section lost its description (and its contact and license).
+# vacuum's recommended rules report info-description at error severity; the rest of
+# the spec is the lint-clean users-v1.yaml.
+info:
+  title: Users API
+  version: 1.5.0
+servers:
+  - url: https://users.api.invalid
+tags:
+  - name: users
+    description: User accounts.
+paths:
+  /v1/users/{id}:
+    get:
+      operationId: getUser
+      summary: Get a user
+      description: Returns the user with the given ID.
+      tags:
+        - users
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The user ID.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "404":
+          description: No user has this ID.
+components:
+  schemas:
+    User:
+      type: object
+      description: A user account.
+      required:
+        - id
+        - email
+      properties:
+        id:
+          type: string
+          description: The unique identifier of the user.
+          example: "42"
+        email:
+          type: string
+          format: email
+          description: The email address of the user.
+          example: ada@example.invalid
+        name:
+          type: string
+          description: The display name of the user.
+          example: Ada

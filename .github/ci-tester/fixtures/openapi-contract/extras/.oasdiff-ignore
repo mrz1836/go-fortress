@@ -1,0 +1,5 @@
+# oasdiff ignore file for the ignore-file job (OAS-005): accepts both breaking changes
+# in users-v1-breaking.yaml. oasdiff matches a line, case-insensitively, when it
+# contains the change's method, path, and description.
+GET /v1/users/{id} removed the required property `email` from the response with the `200` status
+GET /v1/users/{id} the `id` response's property `type/format` changed from `string` to `integer/int64` for status `200`
