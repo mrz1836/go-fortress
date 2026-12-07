@@ -259,7 +259,8 @@ jobs:
   # only fails on a schema built by an earlier release; and a pg_dump --schema-only
   # comparison of the two, which catches an edit to a released migration (the upgrade
   # skips files it already applied). pg_dump runs in the service container through
-  # MAGE_X_POSTGRES_CONTAINER. Each scratch database must gain at least one table.
+  # MAGE_X_POSTGRES_CONTAINER. Each run of the command must add tables to its scratch
+  # database (over the tables it had when it was created).
   # The scratch databases get the configured MAGE_X_POSTGRES_EXTENSIONS, but not the
   # MAGE_X_POSTGRES_INIT_SQL files, which may create tables of their own.
   #
