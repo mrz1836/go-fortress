@@ -237,7 +237,7 @@ jobs:
     # fortress-test-matrix.yml and fortress-benchmarks.yml.
     services:
       redis:
-        image: ${{ needs.validate.outputs.redis-enabled == 'true' && needs.validate.outputs.redis-image || 'busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec' }}
+        image: ${{ needs.validate.outputs.redis-enabled == 'true' && needs.validate.outputs.redis-image || 'busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4' }}
         options: ${{ needs.validate.outputs.redis-enabled == 'true' && '--health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 10' || '--entrypoint sh' }}
         ports:
           - ${{ needs.validate.outputs.redis-enabled == 'true' && '6379:6379' || '9999:9999' }}
