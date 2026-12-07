@@ -108,41 +108,26 @@ on:
         required: false
         type: string
         default: "5432"
-      postgres-extensions:
-        description: "Comma-separated PostgreSQL extensions to create"
-        required: false
-        type: string
-        default: ""
-      postgres-init-sql:
-        description: "Comma-separated SQL files to run after the extensions"
-        required: false
-        type: string
-        default: ""
       postgres-initdb-args:
         description: "Extra initdb arguments (POSTGRES_INITDB_ARGS)"
         required: false
         type: string
         default: ""
-      postgres-url-env:
-        description: "Environment variable that receives the PostgreSQL connection URL"
-        required: false
-        type: string
-        default: "DATABASE_URL"
       postgres-health-retries:
         description: "PostgreSQL health check retry count"
         required: false
         type: string
         default: "10"
       postgres-health-interval:
-        description: "PostgreSQL health check interval in seconds"
+        description: "PostgreSQL health check interval as a Docker duration (e.g. 2s, 500ms)"
         required: false
         type: string
-        default: "2"
+        default: "2s"
       postgres-health-timeout:
-        description: "PostgreSQL health check timeout in seconds"
+        description: "PostgreSQL health check timeout as a Docker duration (e.g. 5s)"
         required: false
         type: string
-        default: "5"
+        default: "5s"
       go-sum-file:
         description: "Path to go.sum file for dependency verification"
         required: true
@@ -191,7 +176,7 @@ jobs:
           POSTGRES_USER: ${{ inputs.postgres-user }}
           POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
           POSTGRES_INITDB_ARGS: ${{ inputs.postgres-initdb-args }}
-        options: ${{ inputs.postgres-enabled == 'true' && format('--health-cmd "pg_isready -h 127.0.0.1 -U {0} -d {1}" --health-interval {2}s --health-timeout {3}s --health-retries {4} --tmpfs /var/lib/postgresql', inputs.postgres-user, inputs.postgres-db, inputs.postgres-health-interval, inputs.postgres-health-timeout, inputs.postgres-health-retries) || '--entrypoint sh' }}
+        options: ${{ inputs.postgres-enabled == 'true' && format('--health-cmd "pg_isready -h 127.0.0.1 -U ''{0}'' -d ''{1}''" --health-interval {2} --health-timeout {3} --health-retries {4} --tmpfs /var/lib/postgresql', inputs.postgres-user, inputs.postgres-db, inputs.postgres-health-interval, inputs.postgres-health-timeout, inputs.postgres-health-retries) || '--entrypoint sh' }}
         ports:
           - ${{ inputs.postgres-enabled == 'true' && format('{0}:5432', inputs.postgres-port) || '5432' }}
 
@@ -308,18 +293,7 @@ jobs:
         if: inputs.postgres-enabled == 'true' && runner.os == 'Linux'
         env:
           MAGE_X_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-          MAGE_X_POSTGRES_IMAGE: ${{ inputs.postgres-image }}
-          MAGE_X_POSTGRES_DB: ${{ inputs.postgres-db }}
-          MAGE_X_POSTGRES_USER: ${{ inputs.postgres-user }}
-          MAGE_X_POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
-          MAGE_X_POSTGRES_PORT: ${{ inputs.postgres-port }}
-          MAGE_X_POSTGRES_EXTENSIONS: ${{ inputs.postgres-extensions }}
-          MAGE_X_POSTGRES_INIT_SQL: ${{ inputs.postgres-init-sql }}
-          MAGE_X_POSTGRES_INITDB_ARGS: ${{ inputs.postgres-initdb-args }}
-          MAGE_X_POSTGRES_URL_ENV: ${{ inputs.postgres-url-env }}
-          MAGE_X_POSTGRES_HEALTH_RETRIES: ${{ inputs.postgres-health-retries }}
-          MAGE_X_POSTGRES_HEALTH_INTERVAL: ${{ inputs.postgres-health-interval }}
-          MAGE_X_POSTGRES_HEALTH_TIMEOUT: ${{ inputs.postgres-health-timeout }}
+          MAGE_X_ENV_PRESERVE: MAGE_X_POSTGRES_CONTAINER
         run: magex postgres:setup
 
       # --------------------------------------------------------------------

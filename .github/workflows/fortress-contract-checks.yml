@@ -121,15 +121,15 @@ on:
         type: string
         default: "10"
       postgres-health-interval:
-        description: "PostgreSQL health check interval in seconds"
+        description: "PostgreSQL health check interval as a Docker duration (e.g. 2s, 500ms)"
         required: false
         type: string
-        default: "2"
+        default: "2s"
       postgres-health-timeout:
-        description: "PostgreSQL health check timeout in seconds"
+        description: "PostgreSQL health check timeout as a Docker duration (e.g. 5s)"
         required: false
         type: string
-        default: "5"
+        default: "5s"
 
 # Security: Restrict default permissions (jobs must explicitly request what they need)
 permissions: {}
@@ -250,7 +250,8 @@ jobs:
       # Health check over TCP (-h 127.0.0.1): the image's first-start init server listens
       # only on the Unix socket, so the job waits for the final server. PGDATA lives under
       # /var/lib/postgresql (PostgreSQL 18+ images), mounted as tmpfs. Health interval and
-      # timeout inputs are whole seconds.
+      # timeout inputs are Docker durations; the user and database names are single-quoted
+      # for the check's shell (configure-postgres allows no quote or space in them).
       postgres:
         image: ${{ inputs.postgres-image }}
         env:
@@ -258,7 +259,7 @@ jobs:
           POSTGRES_USER: ${{ inputs.postgres-user }}
           POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
           POSTGRES_INITDB_ARGS: ${{ inputs.postgres-initdb-args }}
-        options: ${{ format('--health-cmd "pg_isready -h 127.0.0.1 -U {0} -d {1}" --health-interval {2}s --health-timeout {3}s --health-retries {4} --tmpfs /var/lib/postgresql', inputs.postgres-user, inputs.postgres-db, inputs.postgres-health-interval, inputs.postgres-health-timeout, inputs.postgres-health-retries) }}
+        options: ${{ format('--health-cmd "pg_isready -h 127.0.0.1 -U ''{0}'' -d ''{1}''" --health-interval {2} --health-timeout {3} --health-retries {4} --tmpfs /var/lib/postgresql', inputs.postgres-user, inputs.postgres-db, inputs.postgres-health-interval, inputs.postgres-health-timeout, inputs.postgres-health-retries) }}
         ports:
           - ${{ format('{0}:5432', inputs.postgres-port) }}
 
@@ -301,22 +302,28 @@ jobs:
           use-local: ${{ env.MAGE_X_USE_LOCAL }}
 
       # --------------------------------------------------------------------
-      # Prepare the PostgreSQL service: wait for the server, create the configured
-      # extensions, run the init SQL, and export the connection URL
+      # Wait for the PostgreSQL service. postgres:setup also creates the
+      # configured extensions and runs the init SQL, but only in
+      # MAGE_X_POSTGRES_DB; migrations:apply creates its own scratch databases.
+      # magex reads the other MAGE_X_POSTGRES_* settings from .github/env itself
+      # (the files win over step env), so only the container id is passed,
+      # preserved from the files.
       # --------------------------------------------------------------------
       - name: 🐘 Setup PostgreSQL Service
         env:
           MAGE_X_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          MAGE_X_ENV_PRESERVE: MAGE_X_POSTGRES_CONTAINER
         run: magex postgres:setup
 
       # --------------------------------------------------------------------
       # Apply the migrations: fresh database, upgrade from the latest release
       # tag, then compare the two schemas (annotations and step summary come
-      # from magex; pg_dump runs in the service container)
+      # from magex; psql and pg_dump run in the service container)
       # --------------------------------------------------------------------
       - name: 🐘 Apply migrations (fresh, upgrade, schema comparison)
         env:
           MAGE_X_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          MAGE_X_ENV_PRESERVE: MAGE_X_POSTGRES_CONTAINER
         run: magex migrations:apply
 
   # ----------------------------------------------------------------------------------
