@@ -31,7 +31,8 @@ fi
 stale_version="1.3.0"
 
 fixture_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-repo_dir="$(mktemp -d)/repo"
+# An explicit template keeps macOS mktemp in $TMPDIR too, so the script also runs locally
+repo_dir="$(mktemp -d "${TMPDIR:-/tmp}/generate-drift.XXXXXX")/repo"
 
 mkdir -p "$repo_dir"
 git -C "$repo_dir" init --quiet --initial-branch=main

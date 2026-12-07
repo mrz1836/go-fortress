@@ -2,16 +2,22 @@
 #  Configure PostgreSQL Composite Action (GoFortress)
 #
 #  Purpose: Extract and validate the opt-in PostgreSQL service configuration from
-#  environment variables and expose it as outputs for the test and benchmark
-#  workflows, which declare the `postgres` service container and run
-#  `magex postgres:setup` (MAGE-X v1.32.0+) when the service is enabled.
+#  environment variables and expose it as outputs for the workflows that declare a
+#  `postgres` service container: the test and benchmark jobs, which run
+#  `magex postgres:setup` (MAGE-X v1.32.0+) when ENABLE_POSTGRES_SERVICE is on, and the
+#  migration apply check (ENABLE_MIGRATION_APPLY_CHECK).
 #
 #  Features:
 #    - Parse ENABLE_POSTGRES_SERVICE and MAGE_X_POSTGRES_* from environment JSON
-#    - Validate every value before it reaches a service definition or an output:
-#      image reference, database/user identifiers, port, extension names,
-#      URL variable name, and health check settings
+#    - Validate every value before it reaches a service definition or an output, with
+#      the rules and limits magex applies: image reference, database/user names, port,
+#      extension names, URL variable name (not one magex reserves), health retries,
+#      and health interval/timeout (whole seconds or a Go duration)
+#    - Fail on an invalid value only when a job starts the service; otherwise warn
+#      and output the default (magex reads the env files itself, e.g. for a local
+#      postgres:up)
 #    - Warn when the image is not pinned by an @sha256: digest
+#    - Reject a host port the test jobs already publish for Redis or its placeholder
 #    - Fail early when the service is enabled with a MAGE-X release that has no
 #      postgres:setup command
 #
@@ -19,6 +25,8 @@
 #    - uses: ./.github/actions/configure-postgres
 #      with:
 #        env-json: ${{ inputs.env-json }}
+#        redis-enabled: ${{ steps.redis-config.outputs.redis-enabled }}
+#        redis-port: ${{ steps.redis-config.outputs.redis-port }}
 #
 #  Maintainer: @mrz1836
 #
@@ -31,6 +39,14 @@ inputs:
   env-json:
     description: "JSON string of environment variables containing PostgreSQL configuration"
     required: true
+  redis-enabled:
+    description: "Whether the test jobs run the Redis service (configure-redis output), for the host port collision check"
+    required: false
+    default: "false"
+  redis-port:
+    description: "Host port of the Redis service (configure-redis output), for the host port collision check"
+    required: false
+    default: "6379"
 
 outputs:
   postgres-enabled:
@@ -67,10 +83,10 @@ outputs:
     description: "PostgreSQL health check retry count"
     value: ${{ steps.postgres-config.outputs.postgres-health-retries }}
   postgres-health-interval:
-    description: "PostgreSQL health check interval in seconds"
+    description: "PostgreSQL health check interval as a Docker duration (e.g. 2s, 500ms)"
     value: ${{ steps.postgres-config.outputs.postgres-health-interval }}
   postgres-health-timeout:
-    description: "PostgreSQL health check timeout in seconds"
+    description: "PostgreSQL health check timeout as a Docker duration (e.g. 5s)"
     value: ${{ steps.postgres-config.outputs.postgres-health-timeout }}
 
 runs:
@@ -83,9 +99,11 @@ runs:
       id: postgres-config
       shell: bash
       env:
-        # Route env-json through env: (matches configure-redis and parse-env) so the
-        # shell only ever sees it as data, never as interpolated script text.
+        # Route inputs through env: (matches configure-redis and parse-env) so the
+        # shell only ever sees them as data, never as interpolated script text.
         ENV_JSON: ${{ inputs.env-json }}
+        REDIS_ENABLED: ${{ inputs.redis-enabled }}
+        REDIS_PORT: ${{ inputs.redis-port }}
       run: |
         set -euo pipefail
         echo "🐘 Configuring PostgreSQL service settings..."
@@ -100,58 +118,105 @@ runs:
         fi
 
         # Value of a variable from ENV_JSON, or the default when it is missing or empty.
-        # Defaults mirror .github/env/20-postgres.env (keep the image pin in sync with it),
-        # so a repository that only sets ENABLE_POSTGRES_SERVICE=true still gets a
-        # complete, pinned configuration.
         cfg() {
           local value
           value=$(jq -r --arg key "$1" '.[$key] // "" | tostring' <<< "$ENV_JSON")
           printf '%s' "${value:-$2}"
         }
 
-        DEFAULT_IMAGE="postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"
+        # Defaults mirror .github/env/20-postgres.env and magex's own defaults (keep the
+        # image pin in sync with both), so a repository that only sets
+        # ENABLE_POSTGRES_SERVICE=true still gets a complete, pinned configuration.
+        DEFAULT_POSTGRES_IMAGE="postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"
+        DEFAULT_POSTGRES_DB=test
+        DEFAULT_POSTGRES_USER=test
+        DEFAULT_POSTGRES_PASSWORD=test
+        DEFAULT_POSTGRES_PORT=5432
+        DEFAULT_POSTGRES_EXTENSIONS=""
+        DEFAULT_POSTGRES_INIT_SQL=""
+        DEFAULT_POSTGRES_INITDB_ARGS=""
+        DEFAULT_POSTGRES_URL_ENV=DATABASE_URL
+        DEFAULT_POSTGRES_HEALTH_RETRIES=10
+        DEFAULT_POSTGRES_HEALTH_INTERVAL=2
+        DEFAULT_POSTGRES_HEALTH_TIMEOUT=5
         # First MAGE-X release with the postgres:setup command
         MIN_MAGEX_VERSION="v1.32.0"
+        # Limits magex applies to the same settings
+        MAX_NAME_LENGTH=63
+        MAX_IMAGE_LENGTH=512
+        MAX_HEALTH_RETRIES=1000
+        MAX_DURATION_SECONDS=86400
 
         POSTGRES_ENABLED=$(cfg ENABLE_POSTGRES_SERVICE false)
-        POSTGRES_IMAGE=$(cfg MAGE_X_POSTGRES_IMAGE "$DEFAULT_IMAGE")
-        POSTGRES_DB=$(cfg MAGE_X_POSTGRES_DB test)
-        POSTGRES_USER=$(cfg MAGE_X_POSTGRES_USER test)
-        POSTGRES_PASSWORD=$(cfg MAGE_X_POSTGRES_PASSWORD test)
-        POSTGRES_PORT=$(cfg MAGE_X_POSTGRES_PORT 5432)
-        POSTGRES_EXTENSIONS=$(cfg MAGE_X_POSTGRES_EXTENSIONS "")
-        POSTGRES_INIT_SQL=$(cfg MAGE_X_POSTGRES_INIT_SQL "")
-        POSTGRES_INITDB_ARGS=$(cfg MAGE_X_POSTGRES_INITDB_ARGS "")
-        POSTGRES_URL_ENV=$(cfg MAGE_X_POSTGRES_URL_ENV DATABASE_URL)
-        POSTGRES_HEALTH_RETRIES=$(cfg MAGE_X_POSTGRES_HEALTH_RETRIES 10)
-        POSTGRES_HEALTH_INTERVAL=$(cfg MAGE_X_POSTGRES_HEALTH_INTERVAL 2)
-        POSTGRES_HEALTH_TIMEOUT=$(cfg MAGE_X_POSTGRES_HEALTH_TIMEOUT 5)
+        MIGRATION_APPLY=$(cfg ENABLE_MIGRATION_APPLY_CHECK false)
+        POSTGRES_IMAGE=$(cfg MAGE_X_POSTGRES_IMAGE "$DEFAULT_POSTGRES_IMAGE")
+        POSTGRES_DB=$(cfg MAGE_X_POSTGRES_DB "$DEFAULT_POSTGRES_DB")
+        POSTGRES_USER=$(cfg MAGE_X_POSTGRES_USER "$DEFAULT_POSTGRES_USER")
+        POSTGRES_PASSWORD=$(cfg MAGE_X_POSTGRES_PASSWORD "$DEFAULT_POSTGRES_PASSWORD")
+        POSTGRES_PORT=$(cfg MAGE_X_POSTGRES_PORT "$DEFAULT_POSTGRES_PORT")
+        POSTGRES_EXTENSIONS=$(cfg MAGE_X_POSTGRES_EXTENSIONS "$DEFAULT_POSTGRES_EXTENSIONS")
+        POSTGRES_INIT_SQL=$(cfg MAGE_X_POSTGRES_INIT_SQL "$DEFAULT_POSTGRES_INIT_SQL")
+        POSTGRES_INITDB_ARGS=$(cfg MAGE_X_POSTGRES_INITDB_ARGS "$DEFAULT_POSTGRES_INITDB_ARGS")
+        POSTGRES_URL_ENV=$(cfg MAGE_X_POSTGRES_URL_ENV "$DEFAULT_POSTGRES_URL_ENV")
+        POSTGRES_HEALTH_RETRIES=$(cfg MAGE_X_POSTGRES_HEALTH_RETRIES "$DEFAULT_POSTGRES_HEALTH_RETRIES")
+        POSTGRES_HEALTH_INTERVAL=$(cfg MAGE_X_POSTGRES_HEALTH_INTERVAL "$DEFAULT_POSTGRES_HEALTH_INTERVAL")
+        POSTGRES_HEALTH_TIMEOUT=$(cfg MAGE_X_POSTGRES_HEALTH_TIMEOUT "$DEFAULT_POSTGRES_HEALTH_TIMEOUT")
         MAGEX_VERSION=$(cfg MAGE_X_VERSION "")
         MAGEX_USE_LOCAL=$(cfg MAGE_X_USE_LOCAL false)
 
+        if [[ "$POSTGRES_ENABLED" != "true" && "$POSTGRES_ENABLED" != "false" ]]; then
+          if [[ "$POSTGRES_ENABLED" =~ [[:cntrl:]] ]]; then
+            fail "ENABLE_POSTGRES_SERVICE must be 'true' or 'false'"
+          fi
+          fail "Invalid ENABLE_POSTGRES_SERVICE value: $POSTGRES_ENABLED (must be 'true' or 'false')"
+        fi
+
+        # A job starts the PostgreSQL service only for the tests and benchmarks
+        # (ENABLE_POSTGRES_SERVICE) or the migration apply check (ENABLE_MIGRATION_APPLY_CHECK).
+        # Otherwise only magex reads these settings (locally, e.g. postgres:up, from the env
+        # files directly), so a value GoFortress cannot use is a warning, not a failure.
+        NEEDED=false
+        if [[ "$POSTGRES_ENABLED" == "true" || "$MIGRATION_APPLY" == "true" ]]; then
+          NEEDED=true
+        fi
+
+        # invalid VAR MESSAGE: fail when the service is needed; otherwise warn and replace
+        # the shell variable VAR with its DEFAULT_VAR, so every output stays a valid value.
+        invalid() {
+          local default_var="DEFAULT_$1"
+          if [[ "$NEEDED" == "true" ]]; then
+            fail "$2"
+          fi
+          echo "::warning title=Invalid PostgreSQL setting (unused)::$2. No job starts the PostgreSQL service (ENABLE_POSTGRES_SERVICE and ENABLE_MIGRATION_APPLY_CHECK are off), so GoFortress uses the default instead; fix the setting before turning either on."
+          printf -v "$1" '%s' "${!default_var}"
+        }
+
         # Every value below lands in $GITHUB_OUTPUT, a service definition, or a step env.
-        # Reject control characters first: an embedded newline could forge extra outputs.
-        for pair in \
-          "ENABLE_POSTGRES_SERVICE=$POSTGRES_ENABLED" \
-          "MAGE_X_POSTGRES_IMAGE=$POSTGRES_IMAGE" \
-          "MAGE_X_POSTGRES_DB=$POSTGRES_DB" \
-          "MAGE_X_POSTGRES_USER=$POSTGRES_USER" \
-          "MAGE_X_POSTGRES_PASSWORD=$POSTGRES_PASSWORD" \
-          "MAGE_X_POSTGRES_PORT=$POSTGRES_PORT" \
-          "MAGE_X_POSTGRES_EXTENSIONS=$POSTGRES_EXTENSIONS" \
-          "MAGE_X_POSTGRES_INIT_SQL=$POSTGRES_INIT_SQL" \
-          "MAGE_X_POSTGRES_INITDB_ARGS=$POSTGRES_INITDB_ARGS" \
-          "MAGE_X_POSTGRES_URL_ENV=$POSTGRES_URL_ENV" \
-          "MAGE_X_POSTGRES_HEALTH_RETRIES=$POSTGRES_HEALTH_RETRIES" \
-          "MAGE_X_POSTGRES_HEALTH_INTERVAL=$POSTGRES_HEALTH_INTERVAL" \
-          "MAGE_X_POSTGRES_HEALTH_TIMEOUT=$POSTGRES_HEALTH_TIMEOUT"; do
-          if [[ "${pair#*=}" =~ [[:cntrl:]] ]]; then
-            fail "${pair%%=*} must not contain control characters (newlines, tabs, ...)"
+        # Check for control characters first, without echoing the value: an embedded
+        # newline could forge extra outputs or workflow commands.
+        for setting in \
+          "MAGE_X_POSTGRES_IMAGE POSTGRES_IMAGE" \
+          "MAGE_X_POSTGRES_DB POSTGRES_DB" \
+          "MAGE_X_POSTGRES_USER POSTGRES_USER" \
+          "MAGE_X_POSTGRES_PASSWORD POSTGRES_PASSWORD" \
+          "MAGE_X_POSTGRES_PORT POSTGRES_PORT" \
+          "MAGE_X_POSTGRES_EXTENSIONS POSTGRES_EXTENSIONS" \
+          "MAGE_X_POSTGRES_INIT_SQL POSTGRES_INIT_SQL" \
+          "MAGE_X_POSTGRES_INITDB_ARGS POSTGRES_INITDB_ARGS" \
+          "MAGE_X_POSTGRES_URL_ENV POSTGRES_URL_ENV" \
+          "MAGE_X_POSTGRES_HEALTH_RETRIES POSTGRES_HEALTH_RETRIES" \
+          "MAGE_X_POSTGRES_HEALTH_INTERVAL POSTGRES_HEALTH_INTERVAL" \
+          "MAGE_X_POSTGRES_HEALTH_TIMEOUT POSTGRES_HEALTH_TIMEOUT"; do
+          name="${setting% *}"
+          var="${setting#* }"
+          if [[ "${!var}" =~ [[:cntrl:]] ]]; then
+            invalid "$var" "$name must not contain control characters (newlines, tabs, ...)"
           fi
         done
 
         echo "📋 PostgreSQL Configuration:"
         echo "   • ENABLE_POSTGRES_SERVICE: $POSTGRES_ENABLED"
+        echo "   • ENABLE_MIGRATION_APPLY_CHECK: $MIGRATION_APPLY"
         echo "   • MAGE_X_POSTGRES_IMAGE: $POSTGRES_IMAGE"
         echo "   • MAGE_X_POSTGRES_DB: $POSTGRES_DB"
         echo "   • MAGE_X_POSTGRES_USER: $POSTGRES_USER"
@@ -162,42 +227,39 @@ runs:
         echo "   • MAGE_X_POSTGRES_INITDB_ARGS: ${POSTGRES_INITDB_ARGS:-<none>}"
         echo "   • MAGE_X_POSTGRES_URL_ENV: $POSTGRES_URL_ENV"
         echo "   • MAGE_X_POSTGRES_HEALTH_RETRIES: $POSTGRES_HEALTH_RETRIES"
-        echo "   • MAGE_X_POSTGRES_HEALTH_INTERVAL: ${POSTGRES_HEALTH_INTERVAL}s"
-        echo "   • MAGE_X_POSTGRES_HEALTH_TIMEOUT: ${POSTGRES_HEALTH_TIMEOUT}s"
+        echo "   • MAGE_X_POSTGRES_HEALTH_INTERVAL: $POSTGRES_HEALTH_INTERVAL"
+        echo "   • MAGE_X_POSTGRES_HEALTH_TIMEOUT: $POSTGRES_HEALTH_TIMEOUT"
         echo ""
 
         # --------------------------------------------------------------------
         # Validation
         # --------------------------------------------------------------------
-        if [[ "$POSTGRES_ENABLED" != "true" && "$POSTGRES_ENABLED" != "false" ]]; then
-          fail "Invalid ENABLE_POSTGRES_SERVICE value: $POSTGRES_ENABLED (must be 'true' or 'false')"
-        fi
-
         # Image reference: [registry[:port]/]name[/name...][:tag][@sha256:<64 hex>]
         IMAGE_REGEX='^([A-Za-z0-9.-]+(:[0-9]+)?/)?[a-z0-9]+([._-]+[a-z0-9]+)*(/[a-z0-9]+([._-]+[a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[a-f0-9]{64})?$'
-        if [[ ! "$POSTGRES_IMAGE" =~ $IMAGE_REGEX ]]; then
-          fail "Invalid MAGE_X_POSTGRES_IMAGE: $POSTGRES_IMAGE (expected an image reference such as postgres:18.7@sha256:<digest>)"
+        if (( ${#POSTGRES_IMAGE} > MAX_IMAGE_LENGTH )) || [[ ! "$POSTGRES_IMAGE" =~ $IMAGE_REGEX ]]; then
+          invalid POSTGRES_IMAGE "Invalid MAGE_X_POSTGRES_IMAGE: $POSTGRES_IMAGE (expected an image reference such as postgres:18.7@sha256:<digest>)"
         fi
         if [[ "$POSTGRES_IMAGE" != *@sha256:* ]]; then
           echo "::warning title=Unpinned PostgreSQL image::MAGE_X_POSTGRES_IMAGE ($POSTGRES_IMAGE) has no @sha256: digest, so the image can change between runs. Pin it, for example postgres:18.7@sha256:<digest>."
         fi
 
-        # Database and user are interpolated into the service health check, so they are
-        # restricted to plain identifiers (PostgreSQL's 63-byte name limit).
-        IDENT_REGEX='^[A-Za-z_][A-Za-z0-9_]{0,62}$'
-        if [[ ! "$POSTGRES_DB" =~ $IDENT_REGEX ]]; then
-          fail "Invalid MAGE_X_POSTGRES_DB: $POSTGRES_DB (letters, digits, underscore; must not start with a digit; max 63)"
+        # Database and user names, as magex accepts them: letters, digits, "_", and "-",
+        # starting with a letter or "_", at most 63 characters. They are single-quoted in
+        # the service health check command, and can contain no quote or space.
+        NAME_REGEX='^[A-Za-z_][A-Za-z0-9_-]*$'
+        if (( ${#POSTGRES_DB} > MAX_NAME_LENGTH )) || [[ ! "$POSTGRES_DB" =~ $NAME_REGEX ]]; then
+          invalid POSTGRES_DB "Invalid MAGE_X_POSTGRES_DB: $POSTGRES_DB (letters, digits, '_', and '-'; must start with a letter or '_'; max $MAX_NAME_LENGTH)"
         fi
-        if [[ ! "$POSTGRES_USER" =~ $IDENT_REGEX ]]; then
-          fail "Invalid MAGE_X_POSTGRES_USER: $POSTGRES_USER (letters, digits, underscore; must not start with a digit; max 63)"
+        if (( ${#POSTGRES_USER} > MAX_NAME_LENGTH )) || [[ ! "$POSTGRES_USER" =~ $NAME_REGEX ]]; then
+          invalid POSTGRES_USER "Invalid MAGE_X_POSTGRES_USER: $POSTGRES_USER (letters, digits, '_', and '-'; must start with a letter or '_'; max $MAX_NAME_LENGTH)"
         fi
 
         if [[ ! "$POSTGRES_PASSWORD" =~ ^[[:graph:]]+$ ]]; then
-          fail "Invalid MAGE_X_POSTGRES_PASSWORD (must be non-empty printable characters without spaces)"
+          invalid POSTGRES_PASSWORD "Invalid MAGE_X_POSTGRES_PASSWORD (must be non-empty printable characters without spaces)"
         fi
 
         if [[ ! "$POSTGRES_PORT" =~ ^[1-9][0-9]{0,4}$ ]] || (( POSTGRES_PORT > 65535 )); then
-          fail "Invalid MAGE_X_POSTGRES_PORT: $POSTGRES_PORT (must be a number between 1 and 65535)"
+          invalid POSTGRES_PORT "Invalid MAGE_X_POSTGRES_PORT: $POSTGRES_PORT (must be a number between 1 and 65535)"
         fi
 
         # Comma-separated lists: trim each entry, reject empty entries.
@@ -215,8 +277,10 @@ runs:
             ext=$(trim "$raw")
             # Hyphens are allowed (e.g. uuid-ossp): magex postgres:setup double-quotes
             # each name in CREATE EXTENSION.
-            if [[ ! "$ext" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
-              fail "Invalid extension '$ext' in MAGE_X_POSTGRES_EXTENSIONS (each name must match ^[a-z_][a-z0-9_-]*$)"
+            if (( ${#ext} > MAX_NAME_LENGTH )) || [[ ! "$ext" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+              invalid POSTGRES_EXTENSIONS "Invalid extension '$ext' in MAGE_X_POSTGRES_EXTENSIONS (each name must match ^[a-z_][a-z0-9_-]*$, max $MAX_NAME_LENGTH)"
+              EXTENSIONS_NORMALIZED="$POSTGRES_EXTENSIONS"
+              break
             fi
             EXTENSIONS_NORMALIZED="${EXTENSIONS_NORMALIZED:+$EXTENSIONS_NORMALIZED,}$ext"
           done
@@ -228,14 +292,45 @@ runs:
           for raw in "${INIT_SQL_LIST[@]}"; do
             file=$(trim "$raw")
             if [[ -z "$file" ]]; then
-              fail "MAGE_X_POSTGRES_INIT_SQL contains an empty entry: $POSTGRES_INIT_SQL"
+              invalid POSTGRES_INIT_SQL "MAGE_X_POSTGRES_INIT_SQL contains an empty entry: $POSTGRES_INIT_SQL"
+              INIT_SQL_NORMALIZED="$POSTGRES_INIT_SQL"
+              break
             fi
             INIT_SQL_NORMALIZED="${INIT_SQL_NORMALIZED:+$INIT_SQL_NORMALIZED,}$file"
           done
         fi
 
-        if [[ ! "$POSTGRES_URL_ENV" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-          fail "Invalid MAGE_X_POSTGRES_URL_ENV: $POSTGRES_URL_ENV (must match ^[A-Za-z_][A-Za-z0-9_]*$)"
+        # The URL variable must be one magex can export (its ExportEnv rules, as of MAGE-X
+        # v1.32.0): a variable name that the runner, git, the dynamic loader, cgo, the go
+        # command and C toolchain, magex itself, shells, language runtimes and package
+        # managers, proxies, and CA bundles do not read. Names compare case-insensitively;
+        # names such as GOOSE_DBSTRING (GO plus an underscore) stay allowed.
+        url_env_reserved() {
+          local upper
+          upper=$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')
+          # The go command's settings: GO followed by letters and digits only (GOFLAGS, GOPROXY, ...)
+          if [[ "$upper" =~ ^GO[A-Z0-9]*$ || "$upper" == "GO_EXTLINK_ENABLED" ]]; then
+            return 0
+          fi
+          case "$upper" in
+            GITHUB_* | RUNNER_* | ACTIONS_* | INPUT_* | STATE_* | GIT_* | LD_* | DYLD_* | CGO_* | MAGE_X_* | MAGEX_* | \
+              XDG_* | NPM_CONFIG_* | PIP_* | PYTHON* | PERL5*)
+              return 0
+              ;;
+            PATH | HOME | SHELL | IFS | ENV | BASH_ENV | ZDOTDIR | PROMPT_COMMAND | PS4 | NODE_OPTIONS | RUBYOPT | RUBYLIB | \
+              JAVA_TOOL_OPTIONS | JDK_JAVA_OPTIONS | _JAVA_OPTIONS | DOTNET_STARTUP_HOOKS | GCONV_PATH | LESSOPEN | LESSCLOSE | \
+              CC | CXX | AR | PKG_CONFIG | GCCGO | \
+              HTTP_PROXY | HTTPS_PROXY | ALL_PROXY | NO_PROXY | FTP_PROXY | \
+              SSL_CERT_FILE | SSL_CERT_DIR | CURL_CA_BUNDLE | REQUESTS_CA_BUNDLE | NODE_EXTRA_CA_CERTS)
+              return 0
+              ;;
+          esac
+          return 1
+        }
+        if (( ${#POSTGRES_URL_ENV} > 255 )) || [[ ! "$POSTGRES_URL_ENV" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+          invalid POSTGRES_URL_ENV "Invalid MAGE_X_POSTGRES_URL_ENV: $POSTGRES_URL_ENV (must match ^[A-Za-z_][A-Za-z0-9_]*$)"
+        elif url_env_reserved "$POSTGRES_URL_ENV"; then
+          invalid POSTGRES_URL_ENV "Invalid MAGE_X_POSTGRES_URL_ENV: $POSTGRES_URL_ENV is a name magex reserves (GITHUB_*, RUNNER_*, GIT_*, CGO_*, MAGE_X_*, MAGEX_*, XDG_*, PYTHON*, go command settings such as GOFLAGS, CC, PATH, HOME, proxy and CA bundle variables, ...); use a name such as DATABASE_URL"
         fi
 
         # magex loads .github/env/*.env at startup and lets the files win, so a URL variable
@@ -244,15 +339,60 @@ runs:
           echo "::warning title=PostgreSQL URL variable defined in env files::$POSTGRES_URL_ENV is set in .github/env, so magex would use that value instead of the URL magex postgres:setup exports. Remove it from the env files."
         fi
 
-        # Whole seconds, like the REDIS_HEALTH_CHECK_* settings (the workflows add the "s").
-        for pair in \
-          "MAGE_X_POSTGRES_HEALTH_RETRIES=$POSTGRES_HEALTH_RETRIES" \
-          "MAGE_X_POSTGRES_HEALTH_INTERVAL=$POSTGRES_HEALTH_INTERVAL" \
-          "MAGE_X_POSTGRES_HEALTH_TIMEOUT=$POSTGRES_HEALTH_TIMEOUT"; do
-          if [[ ! "${pair#*=}" =~ ^[1-9][0-9]*$ ]]; then
-            fail "Invalid ${pair%%=*}: ${pair#*=} (must be a positive whole number; interval and timeout are in seconds)"
+        if [[ ! "$POSTGRES_HEALTH_RETRIES" =~ ^[1-9][0-9]{0,3}$ ]] || (( POSTGRES_HEALTH_RETRIES > MAX_HEALTH_RETRIES )); then
+          invalid POSTGRES_HEALTH_RETRIES "Invalid MAGE_X_POSTGRES_HEALTH_RETRIES: $POSTGRES_HEALTH_RETRIES (must be a whole number from 1 to $MAX_HEALTH_RETRIES)"
+        fi
+
+        # Health interval and timeout, as magex reads them: a bare whole number of seconds
+        # (like REDIS_HEALTH_CHECK_*) or a Go duration such as 500ms, 2s, or 1m30s. Docker's
+        # --health-interval/--health-timeout need a unit and at least 1ms, so the outputs are
+        # Docker durations: "2" becomes "2s", a Go duration passes through unchanged.
+        # docker_duration VALUE prints that duration, or returns 1 for an invalid value.
+        docker_duration() {
+          local value="$1" rest="$1" number seconds="0" factor
+          if [[ "$value" =~ ^[0-9]{1,6}$ ]]; then
+            seconds="$((10#$value))"
+            value="${seconds}s"
+          else
+            [[ -n "$rest" ]] || return 1
+            while [[ -n "$rest" ]]; do
+              [[ "$rest" =~ ^([0-9]+(\.[0-9]*)?|\.[0-9]+)(.*)$ ]] || return 1
+              number="${BASH_REMATCH[1]}"
+              rest="${BASH_REMATCH[3]}"
+              case "$rest" in
+                ns*) factor=0.000000001 rest="${rest#ns}" ;;
+                us*) factor=0.000001 rest="${rest#us}" ;;
+                ms*) factor=0.001 rest="${rest#ms}" ;;
+                h*) factor=3600 rest="${rest#h}" ;;
+                m*) factor=60 rest="${rest#m}" ;;
+                s*) factor=1 rest="${rest#s}" ;;
+                *) return 1 ;;
+              esac
+              seconds=$(awk -v t="$seconds" -v n="$number" -v f="$factor" 'BEGIN { printf "%.9f", t + n * f }')
+            done
           fi
-        done
+          awk -v s="$seconds" -v max="$MAX_DURATION_SECONDS" 'BEGIN { exit !(s >= 0.001 && s <= max) }' || return 1
+          printf '%s' "$value"
+        }
+        if ! HEALTH_INTERVAL_DOCKER=$(docker_duration "$POSTGRES_HEALTH_INTERVAL"); then
+          invalid POSTGRES_HEALTH_INTERVAL "Invalid MAGE_X_POSTGRES_HEALTH_INTERVAL: $POSTGRES_HEALTH_INTERVAL (whole seconds such as 2, or a Go duration such as 500ms or 2s; at least 1ms and at most ${MAX_DURATION_SECONDS}s)"
+          HEALTH_INTERVAL_DOCKER=$(docker_duration "$POSTGRES_HEALTH_INTERVAL")
+        fi
+        if ! HEALTH_TIMEOUT_DOCKER=$(docker_duration "$POSTGRES_HEALTH_TIMEOUT"); then
+          invalid POSTGRES_HEALTH_TIMEOUT "Invalid MAGE_X_POSTGRES_HEALTH_TIMEOUT: $POSTGRES_HEALTH_TIMEOUT (whole seconds such as 5, or a Go duration such as 5s; at least 1ms and at most ${MAX_DURATION_SECONDS}s)"
+          HEALTH_TIMEOUT_DOCKER=$(docker_duration "$POSTGRES_HEALTH_TIMEOUT")
+        fi
+
+        # The test jobs publish the Redis service (or, with Redis off, its placeholder on
+        # 9999) on the runner next to PostgreSQL, so the two host ports must differ.
+        if [[ "$POSTGRES_ENABLED" == "true" ]]; then
+          if [[ "$REDIS_ENABLED" == "true" && "$POSTGRES_PORT" == "$REDIS_PORT" ]]; then
+            fail "MAGE_X_POSTGRES_PORT ($POSTGRES_PORT) is also the Redis service's host port (REDIS_PORT); the test jobs publish both on the runner, so choose another port"
+          fi
+          if [[ "$REDIS_ENABLED" != "true" && "$POSTGRES_PORT" == "9999" ]]; then
+            fail "MAGE_X_POSTGRES_PORT=9999 is the host port of the Redis placeholder container that the test jobs run while Redis is off; choose another port"
+          fi
+        fi
 
         # magex postgres:setup ships in MAGE-X v1.32.0. Catch an older pinned release here,
         # with a clear message, instead of an unknown-command failure in every test job.
@@ -279,8 +419,8 @@ runs:
           echo "postgres-initdb-args=$POSTGRES_INITDB_ARGS"
           echo "postgres-url-env=$POSTGRES_URL_ENV"
           echo "postgres-health-retries=$POSTGRES_HEALTH_RETRIES"
-          echo "postgres-health-interval=$POSTGRES_HEALTH_INTERVAL"
-          echo "postgres-health-timeout=$POSTGRES_HEALTH_TIMEOUT"
+          echo "postgres-health-interval=$HEALTH_INTERVAL_DOCKER"
+          echo "postgres-health-timeout=$HEALTH_TIMEOUT_DOCKER"
         } >> "$GITHUB_OUTPUT"
 
         echo "🎯 Final PostgreSQL Configuration:"
@@ -291,9 +431,12 @@ runs:
           echo "   • Extensions: ${EXTENSIONS_NORMALIZED:-<none>}"
           echo "   • Init SQL: ${INIT_SQL_NORMALIZED:-<none>}"
           echo "   • URL exported as: $POSTGRES_URL_ENV"
-          echo "   • Health Check: every ${POSTGRES_HEALTH_INTERVAL}s, timeout ${POSTGRES_HEALTH_TIMEOUT}s, ${POSTGRES_HEALTH_RETRIES} retries"
+          echo "   • Health Check: every $HEALTH_INTERVAL_DOCKER, timeout $HEALTH_TIMEOUT_DOCKER, $POSTGRES_HEALTH_RETRIES retries"
         else
           echo "❌ PostgreSQL service disabled (the test jobs run an idle placeholder in its service slot)"
+        fi
+        if [[ "$MIGRATION_APPLY" == "true" ]]; then
+          echo "🐘 The migration apply check runs its own PostgreSQL service from these settings"
         fi
 
         echo "✅ PostgreSQL configuration completed successfully"

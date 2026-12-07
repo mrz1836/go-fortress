@@ -204,6 +204,11 @@ jobs:
 
   # ----------------------------------------------------------------------------------
   # Guardian Scenarios (Requires Docker)
+  #
+  # Timeout: 30 minutes. The database and contract-check scenarios (PG-*, MIG-*,
+  # OAS-*, GEN-*) are slow: each pulls images or builds magex, and OAS-007 alone
+  # spends about three and a half minutes building vacuum. The previous 20-minute
+  # limit left too little room once they were added.
   # ----------------------------------------------------------------------------------
   guardian-scenarios:
     name: Guardian Scenarios
@@ -213,7 +218,7 @@ jobs:
       needs.validate.outputs.guardian-enabled == 'true' &&
       needs.validate.result == 'success'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
       security-events: write # Required for SARIF upload

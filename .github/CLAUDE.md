@@ -7,20 +7,21 @@ This repository showcases **GoFortress** - an enterprise-grade CI/CD fortress sy
 ## 🏰 System Architecture
 
 ### Core Components
-GoFortress orchestrates **16+ specialized workflows** that work in concert:
+GoFortress orchestrates **15 specialized workflows** that work in concert:
 
 | Component | Workflows | Purpose |
 |-----------|-----------|---------|
 | **Setup & Config** | `fortress.yml`, `fortress-setup-config.yml` | Environment loading, matrix generation |
 | **Quality Gates** | `fortress-code-quality.yml`, `fortress-pre-commit.yml` | Linting, formatting, static analysis |
 | **Security Layer** | `fortress-security-scans.yml` | Nancy, Govulncheck, Gitleaks |
-| **Testing Arsenal** | `fortress-test-*.yml` (6 files) | Unit, fuzz, race, benchmarks, Redis services |
+| **Testing Arsenal** | `fortress-test-*.yml`, `fortress-benchmarks.yml` | Unit, fuzz, race, benchmarks, Redis and PostgreSQL services |
+| **Contract Checks** | `fortress-contract-checks.yml` | Opt-in migration lint/apply, OpenAPI breaking check/lint, generated-code drift |
 | **Coverage System** | `fortress-coverage.yml` | Internal or Codecov reporting |
 | **Release Pipeline** | `fortress-release.yml` | GoReleaser automation |
-| **Reporting** | `fortress-completion-*.yml` (3 files) | Statistics, summaries, artifacts |
+| **Reporting** | `fortress-completion-report.yml` | Statistics, summaries, artifacts |
 
 ### Configuration System
-- **Modular Env Files**: `.github/env/` - 225+ parameters in domain-specific files
+- **Modular Env Files**: `.github/env/` - 280+ parameters in domain-specific files
 - **Project Overrides**: `90-project.env` - Project-specific settings (e.g., coverage provider)
 - **Dynamic Loading**: `load-env.sh` loads all env files in sorted order
 
@@ -98,7 +99,29 @@ REDIS_VERSION=7-alpine
 REDIS_HOST=localhost
 REDIS_PORT=6379
 REDIS_TRUST_SERVICE_HEALTH=true
+
+# PostgreSQL Service (20-postgres.env; needs MAGE-X v1.32.0+ and Linux runners)
+ENABLE_POSTGRES_SERVICE=false
+MAGE_X_POSTGRES_IMAGE=postgres:18.7@sha256:...  # One digest-pinned version
+MAGE_X_POSTGRES_EXTENSIONS=                     # e.g. pgcrypto,uuid-ossp
+MAGE_X_POSTGRES_INIT_SQL=                       # e.g. testdata/schema.sql
+MAGE_X_POSTGRES_URL_ENV=DATABASE_URL            # Receives the connection URL
+
+# Contract Checks (fortress-contract-checks.yml; all off, need MAGE-X v1.32.0+)
+ENABLE_MIGRATION_LINT=false                     # 10-migrations.env: squawk on changed migrations
+ENABLE_MIGRATION_APPLY_CHECK=false              # Fresh + upgrade apply, schema comparison (Linux)
+MAGE_X_MIGRATION_PATHS=db/migrations/**/*.sql
+MAGE_X_MIGRATE_COMMAND=                         # Required by the apply check; reads DATABASE_URL
+ENABLE_OPENAPI_BREAKING_CHECK=false             # 10-openapi.env: oasdiff + changelog
+ENABLE_OPENAPI_LINT=false                       # vacuum
+MAGE_X_OPENAPI_SPECS=api/**/*.yaml,api/**/*.yml,api/**/*.json
+MAGE_X_OPENAPI_BASE=pr-base                     # or last-tag
+ENABLE_GENERATED_CODE_CHECK=false               # 10-generate.env: magex generate:check
+# Single-quote command values, with any comment on its own line
+MAGE_X_GENERATE_COMMAND='magex generate'
 ```
+
+The PostgreSQL service and contract checks are documented in `.github/docs/database-checks.md`, including every setting. magex reads `.github/env/*.env` itself, and those values override the shell (use `99-local.env` or `MAGE_X_ENV_PRESERVE` for one-off overrides).
 
 ### Custom Configuration Example
 `90-project.env` overrides for specific needs:
@@ -158,6 +181,11 @@ GO_COVERAGE_EXCLUDE_PATHS=test/,vendor/,examples/
 5. **Pre-commit Failures**
    - Run `magex format:fix` locally first
    - Ensure `go-pre-commit` is installed
+
+6. **Contract Check Failures**
+   - Reproduce locally with the same command: `magex migrations:lint`, `magex postgres:up` then `magex migrations:apply`, `magex openapi:breaking`, `magex openapi:lint`, `magex generate:check`
+   - Globs that match nothing (`MAGE_X_MIGRATION_PATHS`, `MAGE_X_OPENAPI_SPECS`) are a configuration error, not a pass
+   - See the troubleshooting section of `.github/docs/database-checks.md`
 
 ## 📚 Additional Resources
 

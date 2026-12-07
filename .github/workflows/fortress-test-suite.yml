@@ -130,41 +130,26 @@ on:
         required: false
         type: string
         default: "5432"
-      postgres-extensions:
-        description: "Comma-separated PostgreSQL extensions to create"
-        required: false
-        type: string
-        default: ""
-      postgres-init-sql:
-        description: "Comma-separated SQL files to run after the extensions"
-        required: false
-        type: string
-        default: ""
       postgres-initdb-args:
         description: "Extra initdb arguments (POSTGRES_INITDB_ARGS)"
         required: false
         type: string
         default: ""
-      postgres-url-env:
-        description: "Environment variable that receives the PostgreSQL connection URL"
-        required: false
-        type: string
-        default: "DATABASE_URL"
       postgres-health-retries:
         description: "PostgreSQL health check retry count"
         required: false
         type: string
         default: "10"
       postgres-health-interval:
-        description: "PostgreSQL health check interval in seconds"
+        description: "PostgreSQL health check interval as a Docker duration (e.g. 2s, 500ms)"
         required: false
         type: string
-        default: "2"
+        default: "2s"
       postgres-health-timeout:
-        description: "PostgreSQL health check timeout in seconds"
+        description: "PostgreSQL health check timeout as a Docker duration (e.g. 5s)"
         required: false
         type: string
-        default: "5"
+        default: "5s"
       go-sum-file:
         description: "Path to go.sum file for dependency verification"
         required: true
@@ -212,10 +197,7 @@ jobs:
       postgres-user: ${{ inputs.postgres-user }}
       postgres-password: ${{ inputs.postgres-password }}
       postgres-port: ${{ inputs.postgres-port }}
-      postgres-extensions: ${{ inputs.postgres-extensions }}
-      postgres-init-sql: ${{ inputs.postgres-init-sql }}
       postgres-initdb-args: ${{ inputs.postgres-initdb-args }}
-      postgres-url-env: ${{ inputs.postgres-url-env }}
       postgres-health-retries: ${{ inputs.postgres-health-retries }}
       postgres-health-interval: ${{ inputs.postgres-health-interval }}
       postgres-health-timeout: ${{ inputs.postgres-health-timeout }}

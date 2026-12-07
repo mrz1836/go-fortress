@@ -18,11 +18,15 @@
 #
 #  Every job follows the same shape: checkout with full history and tags, parse the
 #  env JSON, set up Go and MAGE-X, restore the job's pinned MAGE-X tools
-#  (./.github/actions/cache-magex-tools, when the targets install any), then run the
-#  targets from the repository root, where magex loads .github/env/*.env itself. To
-#  add a check: add its switch to setup-config's "Configure Contract Checks" step
-#  (which also sets contract-checks-enabled), add an input here and a job of that
-#  shape gated on it, and pass the switch from the contract-checks job in fortress.yml.
+#  (./.github/actions/cache-magex-tools, when the targets install any), run the
+#  targets from the repository root, where magex loads .github/env/*.env itself, and
+#  finally save the tools the run installed, also after a failed check (not after a
+#  cancellation or an exact cache hit). To add a check: add its switch to
+#  setup-config's "Configure Contract Checks" step (which also sets
+#  contract-checks-enabled), add an input here and a job of that shape gated on it,
+#  and pass the switch from the contract-checks job in fortress.yml.
+#
+#  Guide: .github/docs/database-checks.md
 #
 #  Security: no secrets are accepted and every job has read-only contents permission,
 #  so the checks are safe to run on fork pull requests. Inputs reach shell code only
@@ -117,15 +121,15 @@ on:
         type: string
         default: "10"
       postgres-health-interval:
-        description: "PostgreSQL health check interval in seconds"
+        description: "PostgreSQL health check interval as a Docker duration (e.g. 2s, 500ms)"
         required: false
         type: string
-        default: "2"
+        default: "2s"
       postgres-health-timeout:
-        description: "PostgreSQL health check timeout in seconds"
+        description: "PostgreSQL health check timeout as a Docker duration (e.g. 5s)"
         required: false
         type: string
-        default: "5"
+        default: "5s"
 
 # Security: Restrict default permissions (jobs must explicitly request what they need)
 permissions: {}
@@ -138,6 +142,12 @@ jobs:
   # downloads at the pinned version and verifies against the pinned SHA-256 digest.
   # By default only the migrations changed against the pull request base are linted
   # (MAGE_X_MIGRATION_LINT_CHANGED_ONLY), so the checkout needs the full history.
+  #
+  # Tag pushes skip the lint, with a notice: a push that creates a tag has no
+  # comparison base (its "before" commit is all zeros, and actions/checkout sets no
+  # origin/HEAD), so magex would lint every migration, including ones that shipped
+  # before the lint was enabled. The pull request and the default-branch push that
+  # brought the release's migrations in have already linted them.
   # ----------------------------------------------------------------------------------
   migrations-lint:
     name: 🧾 Migration Lint
@@ -148,9 +158,25 @@ jobs:
       contents: read
     steps:
       # --------------------------------------------------------------------
+      # Tag pushes: explain the skip in the log and the job summary
+      # --------------------------------------------------------------------
+      - name: ⏭️ Skip the migration lint on a tag push
+        if: github.ref_type == 'tag'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          echo "::notice title=Migration lint skipped::$REF_NAME is a tag push, which has no comparison base; the pull request and the default-branch push already linted these migrations."
+          {
+            echo "### ⏭️ Migration lint skipped"
+            echo ""
+            echo "\`$REF_NAME\` is a tag push. A new tag has no comparison base, so the lint would check every migration, including ones that shipped before the lint was enabled. The pull request and the default-branch push that brought this release's migrations in have already linted them."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # --------------------------------------------------------------------
       # Checkout with full history (the changed-only base must be present)
       # --------------------------------------------------------------------
       - name: 📥 Checkout code (full history)
+        if: github.ref_type != 'tag'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -160,6 +186,7 @@ jobs:
       # Parse environment variables
       # --------------------------------------------------------------------
       - name: 🔧 Parse environment variables
+        if: github.ref_type != 'tag'
         uses: ./.github/actions/parse-env
         with:
           env-json: ${{ inputs.env-json }}
@@ -168,6 +195,7 @@ jobs:
       # Setup Go and MAGE-X
       # --------------------------------------------------------------------
       - name: 🏗️ Setup Go with Cache
+        if: github.ref_type != 'tag'
         uses: ./.github/actions/setup-go-with-cache
         with:
           go-version: ${{ inputs.go-primary-version }}
@@ -178,6 +206,7 @@ jobs:
           enable-multi-module: ${{ env.ENABLE_MULTI_MODULE_TESTING }}
 
       - name: 🔧 Setup MAGE-X
+        if: github.ref_type != 'tag'
         uses: ./.github/actions/setup-magex
         with:
           magex-version: ${{ env.MAGE_X_VERSION }}
@@ -185,9 +214,12 @@ jobs:
           use-local: ${{ env.MAGE_X_USE_LOCAL }}
 
       # --------------------------------------------------------------------
-      # Restore the pinned squawk binary (keyed on the squawk pins)
+      # Restore the pinned squawk binary (keyed on the squawk pins). squawk is
+      # a prebuilt release binary, so the Go version is not part of the key.
       # --------------------------------------------------------------------
-      - name: 💾 Cache MAGE-X tools (squawk)
+      - name: 💾 Restore MAGE-X tools (squawk)
+        id: magex-tools
+        if: github.ref_type != 'tag'
         uses: ./.github/actions/cache-magex-tools
         with:
           cache-name: migrations-lint
@@ -203,7 +235,20 @@ jobs:
       # Lint the migrations (annotations and step summary come from magex)
       # --------------------------------------------------------------------
       - name: 🧾 Lint migrations (squawk)
+        if: github.ref_type != 'tag'
         run: magex migrations:lint
+
+      # --------------------------------------------------------------------
+      # Save squawk, also when the lint failed (not after a cancellation, and
+      # not after an exact cache hit, since a cache entry cannot be replaced;
+      # skipped on a tag push, where the restore step did not run)
+      # --------------------------------------------------------------------
+      - name: 💾 Save MAGE-X tools (squawk)
+        if: ${{ !cancelled() && steps.magex-tools.outcome == 'success' && steps.magex-tools.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/cache-magex-tools
+        with:
+          mode: save
+          key: ${{ steps.magex-tools.outputs.key }}
 
   # ----------------------------------------------------------------------------------
   # Migration Apply Check (PostgreSQL)
@@ -214,26 +259,34 @@ jobs:
   # only fails on a schema built by an earlier release; and a pg_dump --schema-only
   # comparison of the two, which catches an edit to a released migration (the upgrade
   # skips files it already applied). pg_dump runs in the service container through
-  # MAGE_X_POSTGRES_CONTAINER. Each scratch database must gain at least one table.
+  # MAGE_X_POSTGRES_CONTAINER. Each run of the command must add tables to its scratch
+  # database (over the tables it had when it was created).
+  # The scratch databases get the configured MAGE_X_POSTGRES_EXTENSIONS, but not the
+  # MAGE_X_POSTGRES_INIT_SQL files, which may create tables of their own.
   #
   # The PostgreSQL service is always on in this job (the check needs it) and uses the
   # configured image, credentials, port, and health check from 20-postgres.env,
   # declared like the one in fortress-test-matrix.yml. Service containers only run on
   # Linux runners; setup-config rejects a macOS or Windows PRIMARY_RUNNER when this
   # check is enabled. The job installs no pinned MAGE-X tools, so it has no tool cache.
+  #
+  # Timeout: the command runs three times (fresh, at the release, and at HEAD), each
+  # limited by MAGE_X_MIGRATE_TIMEOUT (10m by default), on top of the setup steps and
+  # the schema comparison, so 45 minutes leaves room for all three to use most of it.
   # ----------------------------------------------------------------------------------
   migrations-apply:
     name: 🐘 Migration Apply Check
     if: inputs.migration-apply-enabled == 'true'
     runs-on: ${{ inputs.primary-runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     services:
       # Health check over TCP (-h 127.0.0.1): the image's first-start init server listens
       # only on the Unix socket, so the job waits for the final server. PGDATA lives under
       # /var/lib/postgresql (PostgreSQL 18+ images), mounted as tmpfs. Health interval and
-      # timeout inputs are whole seconds.
+      # timeout inputs are Docker durations; the user and database names are single-quoted
+      # for the check's shell (configure-postgres allows no quote or space in them).
       postgres:
         image: ${{ inputs.postgres-image }}
         env:
@@ -241,7 +294,7 @@ jobs:
           POSTGRES_USER: ${{ inputs.postgres-user }}
           POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
           POSTGRES_INITDB_ARGS: ${{ inputs.postgres-initdb-args }}
-        options: ${{ format('--health-cmd "pg_isready -h 127.0.0.1 -U {0} -d {1}" --health-interval {2}s --health-timeout {3}s --health-retries {4} --tmpfs /var/lib/postgresql', inputs.postgres-user, inputs.postgres-db, inputs.postgres-health-interval, inputs.postgres-health-timeout, inputs.postgres-health-retries) }}
+        options: ${{ format('--health-cmd "pg_isready -h 127.0.0.1 -U ''{0}'' -d ''{1}''" --health-interval {2} --health-timeout {3} --health-retries {4} --tmpfs /var/lib/postgresql', inputs.postgres-user, inputs.postgres-db, inputs.postgres-health-interval, inputs.postgres-health-timeout, inputs.postgres-health-retries) }}
         ports:
           - ${{ format('{0}:5432', inputs.postgres-port) }}
 
@@ -284,22 +337,28 @@ jobs:
           use-local: ${{ env.MAGE_X_USE_LOCAL }}
 
       # --------------------------------------------------------------------
-      # Prepare the PostgreSQL service: wait for the server, create the configured
-      # extensions, run the init SQL, and export the connection URL
+      # Wait for the PostgreSQL service. postgres:setup also creates the
+      # configured extensions and runs the init SQL, but only in
+      # MAGE_X_POSTGRES_DB; migrations:apply creates its own scratch databases.
+      # magex reads the other MAGE_X_POSTGRES_* settings from .github/env itself
+      # (the files win over step env), so only the container id is passed,
+      # preserved from the files.
       # --------------------------------------------------------------------
       - name: 🐘 Setup PostgreSQL Service
         env:
           MAGE_X_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          MAGE_X_ENV_PRESERVE: MAGE_X_POSTGRES_CONTAINER
         run: magex postgres:setup
 
       # --------------------------------------------------------------------
       # Apply the migrations: fresh database, upgrade from the latest release
       # tag, then compare the two schemas (annotations and step summary come
-      # from magex; pg_dump runs in the service container)
+      # from magex; psql and pg_dump run in the service container)
       # --------------------------------------------------------------------
       - name: 🐘 Apply migrations (fresh, upgrade, schema comparison)
         env:
           MAGE_X_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          MAGE_X_ENV_PRESERVE: MAGE_X_POSTGRES_CONTAINER
         run: magex migrations:apply
 
   # ----------------------------------------------------------------------------------
@@ -364,12 +423,14 @@ jobs:
           use-local: ${{ env.MAGE_X_USE_LOCAL }}
 
       # --------------------------------------------------------------------
-      # Restore oasdiff and vacuum (keyed on their versions). The switches are
-      # part of the key because they decide which tools the cache holds:
-      # enabling the other check later starts a new cache instead of
-      # restoring one without its tool (an exact match is never saved again).
+      # Restore oasdiff and vacuum (keyed on their versions and on
+      # GO_PRIMARY_VERSION, because go install builds them with the job's
+      # Go). The switches are part of the key because they decide which
+      # tools the cache holds: enabling the other check later starts a new
+      # cache instead of restoring one without its tool (an exact match is
+      # never saved again).
       # --------------------------------------------------------------------
-      - name: 💾 Cache MAGE-X tools (oasdiff, vacuum)
+      - name: 💾 Restore MAGE-X tools (oasdiff, vacuum)
         id: magex-tools
         uses: ./.github/actions/cache-magex-tools
         with:
@@ -377,6 +438,7 @@ jobs:
           pin-vars: |
             MAGE_X_OASDIFF_VERSION
             MAGE_X_VACUUM_VERSION
+            GO_PRIMARY_VERSION
             ENABLE_OPENAPI_BREAKING_CHECK
             ENABLE_OPENAPI_LINT
 
@@ -405,6 +467,17 @@ jobs:
         if: ${{ !cancelled() && inputs.openapi-lint-enabled == 'true' && steps.magex-tools.outcome == 'success' }}
         run: magex openapi:lint
 
+      # --------------------------------------------------------------------
+      # Save oasdiff and vacuum, also when a check failed (vacuum takes minutes
+      # to build); not after a cancellation or an exact cache hit
+      # --------------------------------------------------------------------
+      - name: 💾 Save MAGE-X tools (oasdiff, vacuum)
+        if: ${{ !cancelled() && steps.magex-tools.outcome == 'success' && steps.magex-tools.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/cache-magex-tools
+        with:
+          mode: save
+          key: ${{ steps.magex-tools.outputs.key }}
+
   # ----------------------------------------------------------------------------------
   # Generated Code Check (go generate drift)
   #
@@ -417,8 +490,8 @@ jobs:
   #
   # Generators pinned as go.mod tool directives need no install step. Those listed in
   # MAGE_X_GENERATE_TOOLS (exact module@vX.Y.Z) are go-installed by magex into its
-  # gotools cache, restored here only when the list is set (an empty tool cache would
-  # only produce a save warning). The key covers the list, MAGE_X_VERSION, and
+  # gotools cache, restored and saved here only when the list is set (without tools
+  # there is nothing to cache). The key covers the list, MAGE_X_VERSION, and
   # GO_PRIMARY_VERSION, because go install builds the tools with the job's Go. The full
   # history is checked out like the other checks, so generators that read git metadata
   # (tags, git describe) see what a developer's clone has.
@@ -471,7 +544,8 @@ jobs:
       # --------------------------------------------------------------------
       # Restore the MAGE_X_GENERATE_TOOLS binaries (only when tools are listed)
       # --------------------------------------------------------------------
-      - name: 💾 Cache MAGE-X tools (generators)
+      - name: 💾 Restore MAGE-X tools (generators)
+        id: magex-tools
         if: env.MAGE_X_GENERATE_TOOLS != ''
         uses: ./.github/actions/cache-magex-tools
         with:
@@ -486,3 +560,15 @@ jobs:
       # --------------------------------------------------------------------
       - name: 🧬 Check generated code (magex generate:check)
         run: magex generate:check
+
+      # --------------------------------------------------------------------
+      # Save the generators, also when the check failed (skipped when no
+      # tools are listed, after a cancellation, or after an exact cache hit).
+      # The save reads only magex's cache under $HOME, never the workspace.
+      # --------------------------------------------------------------------
+      - name: 💾 Save MAGE-X tools (generators)
+        if: ${{ !cancelled() && steps.magex-tools.outcome == 'success' && steps.magex-tools.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/cache-magex-tools
+        with:
+          mode: save
+          key: ${{ steps.magex-tools.outputs.key }}
