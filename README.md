@@ -244,7 +244,7 @@ Test your CI pipelines before pushing. Guardian provides a Go-native framework f
       <td>Run GitHub Actions locally via <code>nektos/act</code></td>
     </tr>
     <tr>
-      <td><strong>📋 42 Scenarios</strong></td>
+      <td><strong>📋 43 Scenarios</strong></td>
       <td>Pre-built test cases for quality, security, fork safety, supply chain, service containers, and migration checks</td>
     </tr>
     <tr>
@@ -258,7 +258,7 @@ Test your CI pipelines before pushing. Guardian provides a Go-native framework f
 ```bash
 magex ci:static    # Static validation (no Docker required)
 magex ci:test      # Quick test with fast scenarios
-magex ci:verify    # Full 42-scenario verification
+magex ci:verify    # Full 43-scenario verification
 ```
 
 See **[guardian/README.md](guardian/README.md)** for complete documentation.
