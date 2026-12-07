@@ -148,10 +148,10 @@ GO_COVERAGE_EXCLUDE_PATHS=test/,vendor/,examples/
 3. **Cache Misses**
    - Verify `go.sum` hasn't changed unexpectedly
    - Check runner OS matches cache key
-   - Redis image cache may need warming
 
 4. **Redis Service Issues**
    - Check `ENABLE_REDIS_SERVICE` and `REDIS_SERVICE_MODE` settings
+   - With `REDIS_SERVICE_MODE=auto`, the setup-config log shows which `go.mod` require entry matched
    - Verify service container health checks are passing
    - Consider disabling `REDIS_TRUST_SERVICE_HEALTH` for debugging
 

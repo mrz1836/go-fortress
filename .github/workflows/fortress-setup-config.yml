@@ -151,9 +151,6 @@ on:
       redis-health-timeout:
         description: "Redis health check timeout in seconds"
         value: ${{ jobs.setup-config.outputs.redis-health-timeout }}
-      redis-cache-force-pull:
-        description: "Whether to force pull Redis images even when cached"
-        value: ${{ jobs.setup-config.outputs.redis-cache-force-pull }}
       redis-trust-service-health:
         description: "Trust GitHub Actions service container health checks (skip redis-cli verification)"
         value: ${{ jobs.setup-config.outputs.redis-trust-service-health }}
@@ -245,7 +242,6 @@ jobs:
       redis-health-retries: ${{ steps.redis-config.outputs.redis-health-retries }}
       redis-health-interval: ${{ steps.redis-config.outputs.redis-health-interval }}
       redis-health-timeout: ${{ steps.redis-config.outputs.redis-health-timeout }}
-      redis-cache-force-pull: ${{ steps.redis-config.outputs.redis-cache-force-pull }}
       redis-trust-service-health: ${{ steps.redis-config.outputs.redis-trust-service-health }}
       redis-service-mode: ${{ steps.redis-config.outputs.redis-service-mode }}
       is-fork-pr: ${{ steps.fork-detection.outputs.is-fork-pr }}
@@ -373,10 +369,13 @@ jobs:
           # tree and fails with "fatal: '<file>' is not a directory" — especially
           # when re-applying over the sparse state from the env-loader checkout
           # earlier in this same job.
+          # `**/go.mod` brings in every module's go.mod (root and nested) so
+          # configure-redis can auto-detect Redis clients from require entries.
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             .mage.yaml
             go.mod
+            **/go.mod
             go.work
             ${{ env.GO_SUM_FILE }}
             .github/env

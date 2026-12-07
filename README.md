@@ -126,7 +126,7 @@ Speed isn't just a feature—it's our religion. Intelligent parallelization, lea
     <tr>
       <td><strong>💾 Aggressive Caching</strong></td>
       <td><code>warm-cache + triple-layer lint</code></td>
-      <td>Pre-warmed Go module cache, golangci-lint cache, build cache, and optional Redis image cache</td>
+      <td>Pre-warmed Go module cache, golangci-lint cache, and build cache</td>
     </tr>
     <tr>
       <td><strong>🔀 Fork-Safe Routing</strong></td>
@@ -369,7 +369,7 @@ fortress.yml (Main Orchestrator)
 │
 ├── warm-cache ───────────────────► fortress-warm-cache.yml
 │                                   • Pre-warms Go module cache
-│                                   • Optional Redis image cache
+│                                   • Pre-warms Go build cache
 │
 ├── security ─────────────────────► fortress-security-scans.yml
 │   ├── ask-nancy                   • Dependency vulnerabilities
@@ -659,11 +659,13 @@ REDIS_VERSION=7-alpine     # Docker image version
 REDIS_PORT=6379            # Connection port
 ```
 
-**Auto-detection** searches `go.mod` for:
-- `github.com/redis/go-redis`
-- `github.com/go-redis/redis`
-- `github.com/garyburd/redigo`
+**Auto-detection** reads the `require` entries (single-line and block form, direct and `// indirect`) of every `go.mod` in the repository, including nested modules, and enables Redis when one of them is a known Redis client:
+- any module under `github.com/redis/` (e.g. `github.com/redis/go-redis/v9`, `github.com/redis/rueidis`)
+- any module under `github.com/go-redis/` (e.g. `github.com/go-redis/redis/v8`)
 - `github.com/gomodule/redigo`
+- `github.com/garyburd/redigo`
+
+`go.mod` files under `vendor/`, `third_party/`, and `.github/ci-tester/fixtures/` are ignored. When nothing matches, `ENABLE_REDIS_SERVICE` decides.
 
 **Health checks** are configurable:
 ```bash
@@ -671,6 +673,8 @@ REDIS_HEALTH_CHECK_RETRIES=10
 REDIS_HEALTH_CHECK_INTERVAL=10
 REDIS_HEALTH_CHECK_TIMEOUT=5
 ```
+
+The Redis container is a job-level service, so the runner pulls its image before any step runs; there is no step-level image cache. `REDIS_CACHE_FORCE_PULL` is deprecated and ignored (setting it to `true` only logs a notice).
 
 </details>
 

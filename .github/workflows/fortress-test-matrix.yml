@@ -305,18 +305,15 @@ jobs:
           runner-os: ${{ matrix.os }}
 
       # --------------------------------------------------------------------
-      # Setup Redis service using composite action with caching
+      # Verify the Redis service container and export its connection settings
       # --------------------------------------------------------------------
       - name: 🗄️ Setup Redis Service
         id: setup-redis
         uses: ./.github/actions/setup-redis-service
         with:
           redis-enabled: ${{ inputs.redis-enabled }}
-          redis-version: ${{ inputs.redis-version }}
           redis-host: ${{ inputs.redis-host }}
           redis-port: ${{ inputs.redis-port }}
-          matrix-os: ${{ matrix.os }}
-          use-cache: "true"
           trust-service-health: ${{ inputs.redis-trust-service-health }}
 
       # --------------------------------------------------------------------
@@ -504,43 +501,6 @@ jobs:
           cache-prefix: cache-stats
           gomod-cache-hit: ${{ steps.setup-go-test.outputs.module-cache-hit }}
           gobuild-cache-hit: ${{ steps.setup-go-test.outputs.build-cache-hit }}
-          redis-enabled: ${{ inputs.redis-enabled }}
-          redis-cache-hit: ${{ steps.setup-redis.outputs.cache-hit }}
-          redis-image-size: ${{ steps.setup-redis.outputs.image-size }}
-          redis-operation-time: ${{ steps.setup-redis.outputs.cache-operation-time }}
-
-      # --------------------------------------------------------------------
-      # Report Redis cache performance metrics
-      # --------------------------------------------------------------------
-      - name: 📊 Report Redis Cache Performance
-        if: inputs.redis-enabled == 'true'
-        env:
-          # Route caller-provided inputs and step outputs through env: (shell-safety invariant).
-          REDIS_ENABLED: ${{ inputs.redis-enabled }}
-          REDIS_VERSION: ${{ inputs.redis-version }}
-          REDIS_CACHE_HIT: ${{ steps.setup-redis.outputs.cache-hit }}
-          REDIS_IMAGE_SIZE: ${{ steps.setup-redis.outputs.image-size }}
-          REDIS_CACHE_OP_TIME: ${{ steps.setup-redis.outputs.cache-operation-time }}
-          REDIS_CONNECTION_TIME: ${{ steps.setup-redis.outputs.connection-time }}
-        run: |
-          # Strip CR/LF from caller-controlled inputs and step outputs before logging so a
-          # crafted value (e.g. a redis-version with an embedded newline) can't start a new
-          # line beginning with '::' and inject a GitHub workflow command (workflow-command
-          # injection). These are plain log lines — not ::commands — so removing newlines is
-          # sufficient and keeps values readable (percent-encoding is only decoded inside a
-          # ::command, and would visibly mangle legitimate values here).
-          for _v in REDIS_ENABLED REDIS_VERSION REDIS_CACHE_HIT REDIS_IMAGE_SIZE REDIS_CACHE_OP_TIME REDIS_CONNECTION_TIME; do
-            _tmp="${!_v}"; _tmp="${_tmp//$'\r'/}"; _tmp="${_tmp//$'\n'/}"; printf -v "$_v" '%s' "$_tmp"
-          done
-
-          echo "📊 Redis Cache Performance Report"
-          echo "================================="
-          echo "• Redis Enabled: ${REDIS_ENABLED}"
-          echo "• Redis Version: ${REDIS_VERSION}"
-          echo "• Cache Hit: ${REDIS_CACHE_HIT}"
-          echo "• Image Size: ${REDIS_IMAGE_SIZE}MB"
-          echo "• Cache Operation Time: ${REDIS_CACHE_OP_TIME}s"
-          echo "• Connection Time: ${REDIS_CONNECTION_TIME}s"
 
       # --------------------------------------------------------------------
       # Upload performance cache statistics for completion report
