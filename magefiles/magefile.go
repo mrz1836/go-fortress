@@ -338,13 +338,6 @@ func (Deps) Check(ctx context.Context) error {
 	return nil
 }
 
-// Update updates all tools to their pinned versions.
-func (Deps) Update(ctx context.Context) error {
-	_, _ = fmt.Fprintln(os.Stdout, "Updating tools to pinned versions...")
-
-	return Deps{}.Install(ctx)
-}
-
 // getMageArgs returns arguments passed via MAGE_ARGS environment variable.
 func getMageArgs() []string {
 	if args := os.Getenv("MAGE_ARGS"); args != "" {

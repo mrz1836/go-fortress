@@ -2,24 +2,23 @@
   ============================================================================
   SYNC IMPACT REPORT
   ============================================================================
-  Version change: 0.0.0 → 1.0.0 (MAJOR - initial constitution)
+  Version change: 1.0.0 → 1.1.0 (MINOR - material guidance expansion)
 
-  Modified principles: N/A (initial creation)
+  Modified principles:
+  - I. Pure Go Philosophy: tools with no Go implementation MAY run as verified,
+    version-pinned prebuilt binaries (first use: squawk for migration linting).
+    Python, Ruby and Node.js runtimes remain prohibited.
 
-  Added sections:
-  - Core Principles (7 principles)
-  - Pure Go Ecosystem section
-  - CI/CD Excellence section
-  - Governance section
+  Added sections: N/A
 
   Removed sections: N/A
 
   Templates requiring updates:
-  - .specify/templates/plan-template.md: ✅ updated - added Constitution Check gates
-  - .specify/templates/spec-template.md: ✅ compatible (no changes needed)
-  - .specify/templates/tasks-template.md: ✅ compatible (no changes needed)
+  - No .specify/templates are present in this repository; nothing to update.
 
   Follow-up TODOs: None
+
+  Previous: 0.0.0 → 1.0.0 (MAJOR - initial constitution, 2026-01-24)
   ============================================================================
 -->
 
@@ -40,9 +39,22 @@ runtime requirements.
 - Security scanning tools (govulncheck, nancy, gitleaks) MUST be Go-native
 - No Python, Ruby, or Node.js dependencies in the build pipeline
 
+**Verified Prebuilt Binaries (exception):**
+When no Go implementation of a required tool exists, the tool MAY run as a prebuilt,
+self-contained release binary, provided that:
+- It is installed and invoked through MAGE-X, so it behaves the same locally and in CI
+- Its version is pinned exactly (strict semantic version; never `latest`)
+- Each platform's artifact is pinned by a SHA-256 digest committed to the repository
+  (or compiled into MAGE-X) and re-verified before every run
+- It is downloaded over HTTPS only and executed by absolute path, never from `PATH`
+- It needs no interpreter or language runtime (Python, Ruby, and Node.js remain prohibited)
+- The feature that uses it is opt-in and disabled by default
+
 **Rationale:** Pure Go tooling eliminates dependency conflicts, provides consistent
 behavior across all platforms, and allows developers to debug and extend tools using
-the same language as the project itself.
+the same language as the project itself. The prebuilt-binary exception keeps those
+properties (single binary, no runtime, reproducible) for the rare tool that has no Go
+equivalent, while the pinning and verification rules keep the supply chain auditable.
 
 ### II. Multi-Stage Defense System
 
@@ -242,4 +254,4 @@ For day-to-day development guidance, refer to:
 - `.github/tech-conventions/` — Detailed technical guidelines
 - `.github/CLAUDE.md` — AI assistant quick reference
 
-**Version**: 1.0.0 | **Ratified**: 2026-01-24 | **Last Amended**: 2026-01-24
+**Version**: 1.1.0 | **Ratified**: 2026-01-24 | **Last Amended**: 2026-12-06
