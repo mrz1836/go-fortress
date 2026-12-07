@@ -65,11 +65,11 @@ on:
         required: false
         type: string
         default: "false"
-      redis-version:
-        description: "Redis Docker image version"
+      redis-image:
+        description: "Redis Docker image reference, digest-pinned (required when redis-enabled is true)"
         required: false
         type: string
-        default: "7-alpine"
+        default: ""
       redis-host:
         description: "Redis host for tests"
         required: false
@@ -184,7 +184,7 @@ jobs:
       code-coverage-enabled: ${{ inputs.code-coverage-enabled }}
       race-detection-enabled: ${{ inputs.race-detection-enabled }}
       redis-enabled: ${{ inputs.redis-enabled }}
-      redis-version: ${{ inputs.redis-version }}
+      redis-image: ${{ inputs.redis-image }}
       redis-host: ${{ inputs.redis-host }}
       redis-port: ${{ inputs.redis-port }}
       redis-health-retries: ${{ inputs.redis-health-retries }}
