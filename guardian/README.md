@@ -138,6 +138,16 @@ GUARDIAN_SCENARIO_TIMEOUT=30s
 GUARDIAN_STATIC_TIMEOUT=5s
 GUARDIAN_PARALLEL_SCENARIOS=4
 
+# act action cache: each scenario worker clones remote actions into its own
+# subdirectory (worker-1, worker-2, ...). Default: fortress-guardian/act-actions
+# in the user cache directory (~/.cache on Linux, ~/Library/Caches on macOS)
+GUARDIAN_ACTION_CACHE_DIR=
+
+# Start-up retries: how often a scenario is run again when act failed before any
+# job step started (0 disables), and the pause before each retry
+GUARDIAN_FLAKE_RETRIES=1
+GUARDIAN_FLAKE_RETRY_BACKOFF=2s
+
 # Output
 GUARDIAN_OUTPUT_DIR=.mage-x
 GUARDIAN_SARIF_OUTPUT=guardian.sarif
@@ -149,6 +159,51 @@ GUARDIAN_DRY_RUN=false
 GUARDIAN_KEEP_CONTAINERS=false
 GUARDIAN_POLICY_STRICT=false
 ```
+
+### Parallel Execution
+
+`GUARDIAN_PARALLEL_SCENARIOS` workers run scenarios at the same time (CI uses 2,
+from `.github/env/90-project.env`). Two kinds of scenarios never overlap:
+
+- **Scenarios that share a fixture** run one after another.
+- **Scenarios whose jobs get the same act container name** run one after another.
+  act names a job's container, its `-env` volume, and its service network after
+  the workflow name and the job name only (`act-CI-Test-<hash>`), and removes any
+  container with that name before it creates its own. Most fixtures name their
+  workflow `CI`, and several have a job named `Test` or `Lint`, so two of them
+  started together would delete each other's container. Guardian reads each
+  scenario's workflow to find the jobs act will run (the scenario's job and the
+  jobs it `needs`, or every job) and serializes scenarios that share a name.
+
+Each worker also gives act its own action cache (`--action-cache-path`, see
+`GUARDIAN_ACTION_CACHE_DIR`). act updates its clone of every remote action on
+each run (fetch, forced checkout, hard reset) without any lock between processes,
+and go-git rewrites the clone's index in place, so two act runs that update the
+same clone at the same moment can corrupt it for each other. With one cache per
+worker, no two act runs touch the same clone at once.
+
+Run only one Guardian suite against a Docker daemon at a time: container names
+come from the fixtures, so two suites (for example from two worktrees) would
+still remove each other's containers.
+
+### Start-up Retries
+
+A scenario is run again (once by default) only when its attempt failed while act
+was still preparing the job, which says nothing about the workflow under test:
+
+1. act exited with a non-zero code,
+2. no job step started: act's output has no `⭐ Run Pre`, `⭐ Run Main`, or
+   `⭐ Run Post` line, and
+3. the output matches a known act or Docker start-up failure: a container or
+   network removed or replaced by another act run, a failed update of an action
+   clone, an incomplete action clone, a network error, or a Docker daemon error
+   (see `runner.ClassifyStartupFailure`).
+
+A failure after any step started, which covers every assertion a scenario makes,
+is never retried, and neither is a failure that matches no known signature. Each
+retry is logged with its reason and the failed attempt's act output, recorded in
+the scenario's result, and counted in the summary (`Retries: 1 (1 scenario)`).
+The final status is that of the last attempt.
 
 ### Policy Exceptions
 
@@ -212,16 +267,74 @@ var MyScenario = &Scenario{
 }
 ```
 
+## Reading a Failed Scenario
+
+For every scenario that does not pass, Guardian keeps the end of act's combined
+output: the last 60 lines, at most 8 KiB. Before it is stored, the values of
+environment variables whose names look secret (`TOKEN`, `SECRET`, `PASSWORD`,
+`API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `CREDENTIAL`; at least eight characters
+long) are replaced with `***`, the working directory with `.`, and the home
+directory with `~`. Passing scenarios keep nothing.
+
+The tail appears in three places:
+
+- **Guardian log** (`magex ci:verify`, `magex ci:test`, and the Guardian Scenarios
+  job): under the scenario's line, after `act output (tail):`. `magex ci:scenario`
+  prints it after the result.
+- **`ci-results.jsonl`**: the scenario event's `output_tail`, next to
+  `missing_patterns`, `exit_code`, and `retries`.
+- **Guardian Status step summary**: in the Failure Analysis section.
+
+```text
+  [FAIL] GEN-001 fail (2.8s)
+      Missing: [gen: wrote version_gen\.go for version 1\.3\.0 ...]
+      act output (tail):
+        | [CI/Generated code check (stale)] ⭐ Run Set up job
+        | [CI/Generated code check (stale)] 🚀  Start image=catthehacker/ubuntu:act-latest
+        | ...
+        | [CI/Generated code check (stale)]   ✅  Success - Set up job
+        | [CI/Generated code check (stale)]   ☁  git clone 'https://github.com/actions/setup-go' # ref=d8cbb80...
+        | [CI/Generated code check (stale)] Unable to checkout d8cbb80...: EOF
+        | [CI/Generated code check (stale)] 🏁  Job failed
+```
+
+(This failure is the shared action cache described under Parallel Execution,
+from before each worker had its own.)
+
+How to read it:
+
+- **No `⭐ Run Main ...` line**: the job never reached its first step. act or
+  Docker failed while starting the job (pulling the image, creating the container,
+  cloning an action); the lines just before `Job failed` say what failed. Such a
+  failure is retried when it matches a known start-up signature (see Start-up
+  Retries); one that is not retried needs a new signature or a fix in Guardian.
+- **A `❌ Failure - Main <step>` line**: the workflow ran and that step failed. The
+  step's own output (prefixed with `|`) is right above it.
+- **Every step succeeded but patterns are missing**: the workflow's behavior
+  changed; compare `missing_patterns` with the output.
+
+A retried scenario shows `Retried: attempt 1 failed in 1.4s before any job step
+ran (<reason>)`; the failed attempt's output is in the log at the `[RETRY 1/1]`
+line and in `retries[].output_tail` in `ci-results.jsonl`.
+
+Run one scenario with full output with `magex ci:scenario name=<ID> verbose=true`.
+
 ## Report Formats
 
 ### Terminal
 Human-readable colored output to stdout.
 
 ### JSONL
-Machine-readable line-delimited JSON at `.mage-x/ci-results.jsonl`.
+Machine-readable line-delimited JSON at `.mage-x/ci-results.jsonl`. Scenario
+events carry `id`, `status`, `duration_ms`, and `exit_code`; a scenario that did not
+pass adds `missing_patterns` and `output_tail`, and a retried scenario adds
+`retries` (`attempt`, `reason`, `duration_ms`, `output_tail` per retry). The
+`run_end` event counts `passed`, `failed`, `skipped`, `errors`, and `retried`.
 
 ### SARIF
-GitHub Security integration at `.mage-x/guardian.sarif`. Upload with:
+GitHub Security integration at `.mage-x/guardian.sarif`. It holds the static
+findings only; scenario results, including the act output of failed scenarios,
+are in the JSONL file. Upload with:
 ```bash
 gh api repos/{owner}/{repo}/code-scanning/sarifs -X POST -F sarif=@.mage-x/guardian.sarif
 ```
