@@ -50,7 +50,7 @@ jobs:
       postgres:
         # Same image, options, and env as the migrations-apply job in
         # fortress-contract-checks.yml with the default settings
-        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
         env:
           POSTGRES_DB: test
           POSTGRES_USER: test
@@ -73,7 +73,7 @@ jobs:
           - 55433:5432
     # The generated repository has no .github/env files, so magex reads its settings here
     env:
-      MAGE_X_POSTGRES_IMAGE: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+      MAGE_X_POSTGRES_IMAGE: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
       MAGE_X_POSTGRES_DB: test
       MAGE_X_POSTGRES_USER: test
       MAGE_X_POSTGRES_PASSWORD: test
@@ -140,7 +140,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
         env:
           POSTGRES_DB: test
           POSTGRES_USER: test
@@ -158,7 +158,7 @@ jobs:
         ports:
           - 55434:5432
     env:
-      MAGE_X_POSTGRES_IMAGE: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+      MAGE_X_POSTGRES_IMAGE: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
       MAGE_X_POSTGRES_DB: test
       MAGE_X_POSTGRES_USER: test
       MAGE_X_POSTGRES_PASSWORD: test
@@ -223,7 +223,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
         env:
           POSTGRES_DB: test
           POSTGRES_USER: test
@@ -241,7 +241,7 @@ jobs:
         ports:
           - 55435:5432
     env:
-      MAGE_X_POSTGRES_IMAGE: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+      MAGE_X_POSTGRES_IMAGE: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
       MAGE_X_POSTGRES_DB: test
       MAGE_X_POSTGRES_USER: test
       MAGE_X_POSTGRES_PASSWORD: test
