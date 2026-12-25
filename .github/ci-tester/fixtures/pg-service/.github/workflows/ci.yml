@@ -40,7 +40,7 @@ jobs:
     services:
       postgres:
         # Same image, options, and env as fortress-test-matrix.yml with the service enabled
-        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
         env:
           POSTGRES_DB: test
           POSTGRES_USER: test
@@ -98,7 +98,7 @@ jobs:
 
       - name: Setup PostgreSQL
         env:
-          MAGE_X_POSTGRES_IMAGE: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+          MAGE_X_POSTGRES_IMAGE: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
           MAGE_X_POSTGRES_DB: test
           MAGE_X_POSTGRES_USER: test
           MAGE_X_POSTGRES_PASSWORD: test
@@ -127,7 +127,7 @@ jobs:
         # Exactly what fortress-test-matrix.yml and fortress-benchmarks.yml declare while
         # ENABLE_POSTGRES_SERVICE=false: the busybox placeholder, pinned by tag and digest, with
         # its shell entrypoint and a container-port-only mapping, so Docker picks a free host port.
-        image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+        image: busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
         env:
           POSTGRES_DB: test
           POSTGRES_USER: test
